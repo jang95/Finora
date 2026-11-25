@@ -2,6 +2,7 @@ import {
   ChartPie,
   LayoutDashboard,
   Landmark,
+  PiggyBank,
   ReceiptText,
   Settings,
   TrendingUp,
@@ -9,11 +10,14 @@ import {
 import { NavLink, Outlet } from 'react-router'
 import { cn } from '@/lib/utils'
 
+// hideOnMobile: 모바일 하단 탭에서는 숨기고 PC 사이드 메뉴에만 보여준다.
+// 하단 탭을 6칸으로 유지하려고 아직 "준비 중"인 투자를 뺐다. (결정 D25)
 const menus = [
   { to: '/', label: '대시보드', icon: LayoutDashboard },
   { to: '/transactions', label: '가계부', icon: ReceiptText },
+  { to: '/savings', label: '저금', icon: PiggyBank },
   { to: '/assets', label: '자산', icon: Landmark },
-  { to: '/investments', label: '투자', icon: TrendingUp },
+  { to: '/investments', label: '투자', icon: TrendingUp, hideOnMobile: true },
   { to: '/statistics', label: '통계', icon: ChartPie },
   { to: '/settings', label: '설정', icon: Settings },
 ]
@@ -28,8 +32,10 @@ function MainLayout() {
           FINORA
         </strong>
         <ul className="flex md:flex-col md:gap-1">
-          {menus.map(({ to, label, icon: Icon }) => (
-            <li key={to} className="flex-1">
+          {menus.map(({ to, label, icon: Icon, hideOnMobile }) => (
+            // hidden: 기본(모바일)에서 숨김 → md:block: 768px 이상에서 다시 보임
+            // hideOnMobile이 없는 메뉴는 `undefined && ...` = undefined가 되고, cn은 false/undefined를 그냥 무시한다
+            <li key={to} className={cn('flex-1', hideOnMobile && 'hidden md:block')}>
               <NavLink
                 to={to}
                 end={to === '/'}

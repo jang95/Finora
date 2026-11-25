@@ -9,6 +9,7 @@ import InvestmentsPage from './pages/InvestmentsPage'
 import LoginPage from './pages/LoginPage'
 import NotFoundPage from './pages/NotFoundPage'
 import RegisterPage from './pages/RegisterPage'
+import SavingsPage from './pages/SavingsPage'
 import SettingsPage from './pages/SettingsPage'
 import StatisticsPage from './pages/StatisticsPage'
 import TransactionsPage from './pages/TransactionsPage'
@@ -56,6 +57,7 @@ export const router = createBrowserRouter([
     children: [
       { path: '/', Component: DashboardPage },
       { path: '/transactions', Component: TransactionsPage },
+      { path: '/savings', Component: SavingsPage },
       { path: '/assets', Component: AssetsPage },
       { path: '/investments', Component: InvestmentsPage },
       { path: '/statistics', Component: StatisticsPage },
