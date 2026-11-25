@@ -1,0 +1,71 @@
+// 저금 (결정 D24). Backend 응답 DTO(SavingResponses.cs)와 이름·형태를 맞춘다.
+// enum은 Backend가 문자열로 보낸다 (Program.cs JsonStringEnumConverter) → TypeScript에서는 문자열 union 타입으로 받는다.
+
+// 종류: 자유저금 / 적금 / 예금
+export type SavingKind = 'Free' | 'Installment' | 'Deposit'
+// 적금 납입 방식: 정액 / 자유적립 / 26주형(매주 증액)
+export type SavingPaymentType = 'Fixed' | 'Flexible' | 'WeeklyIncreasing'
+// 이자 방식: 단리 / 월복리
+export type InterestMethod = 'Simple' | 'MonthlyCompound'
+// 상태: 진행 중 / 완료(달성·만기 수령·해지) / 보관
+export type SavingStatus = 'Active' | 'Completed' | 'Archived'
+
+// Backend SavingCalculator가 계산한 값. 그 종류에서 의미 없는 값은 JSON에서 빠진다(→ undefined).
+// 금액·비율은 모두 Backend decimal로 계산된 결과라 화면은 표시만 한다 (CLAUDE.md 규칙).
+export interface SavingCalculation {
+  paidPrincipal: number // 지금까지 넣은 원금 (이자 제외)
+  expectedPrincipal?: number // 만기 예상 원금
+  expectedInterest?: number // 만기 예상 이자 (세전)
+  expectedTax?: number
+  expectedReceive?: number // 만기 예상 수령액 (세후)
+  amountProgress?: number // 금액 진행률(%) — 자유저금(목표 대비), 정액·26주 적금
+  timeProgress?: number // 기간 진행률(%) — 시작일~만기일(목표일)
+  monthlyRequired?: number // 자유저금: 목표일까지 남은 달마다 넣어야 하는 돈
+  plannedToDate?: number
+  planDifference?: number // 양수 = 계획보다 앞섬, 음수 = 뒤처짐
+}
+
+export interface Saving {
+  id: number
+  name: string
+  kind: SavingKind
+  bankName?: string
+  targetAmount?: number // 자유저금 목표 금액
+  startDate: string // 'YYYY-MM-DD'
+  maturityDate?: string // 적금·예금은 만기일, 자유저금은 목표일(선택)
+  interestRate?: number // 연이율(%)
+  interestMethod: InterestMethod
+  taxRate: number // 세율(%) 기본 15.4, 비과세 0
+  paymentType?: SavingPaymentType
+  plannedAmount?: number
+  status: SavingStatus
+  memo?: string
+  balance: number // 현재 금액 = 기존 금액 + 입금 + 이자 − 출금 (Backend 계산)
+  calculation: SavingCalculation
+}
+
+// 기간별 저금 합계 (GET /api/savings/summary?from&to)
+export interface SavingsSummary {
+  from: string
+  to: string
+  deposited: number
+  withdrawn: number
+  interest: number
+  netSaved: number // 이번 기간 저금 = 입금 + 이자 − 출금 (기존 금액 제외)
+  totalBalance: number // to 날짜까지 모든 저금의 현재 금액 합계
+  protectionWarnings: { bankName: string; balance: number }[] // 예금자보호 한도(1억 원)를 넘는 금융기관
+}
+
+// 화면에 보여줄 한국어 이름표.
+// Record<K, V>: K의 모든 값을 키로 갖는 객체 타입. 종류를 하나 추가하면 여기 빠진 곳을 TypeScript가 에러로 알려준다.
+export const SAVING_KIND_LABELS: Record<SavingKind, string> = {
+  Free: '자유저금',
+  Installment: '적금',
+  Deposit: '예금',
+}
+
+export const PAYMENT_TYPE_LABELS: Record<SavingPaymentType, string> = {
+  Fixed: '정액',
+  Flexible: '자유적립',
+  WeeklyIncreasing: '26주',
+}

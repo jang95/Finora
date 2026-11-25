@@ -64,3 +64,12 @@ export function formatRatio(value: number): string {
 export function formatAmount(amount: number): string {
   return moneyFormatter.format(amount)
 }
+
+const fullDateFormatter = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })
+
+// 연도까지 표시. 만기일처럼 올해가 아닐 수 있는 날짜에 쓴다. '2027-05-01' → "2027년 5월 1일"
+// (new Date 대신 숫자로 나누는 이유는 formatDate 설명 참고)
+export function formatFullDate(date: string): string {
+  const [year, month, day] = date.split('-').map(Number)
+  return fullDateFormatter.format(new Date(year, month - 1, day))
+}

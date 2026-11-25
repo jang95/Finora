@@ -1,0 +1,93 @@
+import MoneyText from '@/components/common/MoneyText'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Progress } from '@/components/ui/progress'
+import { formatFullDate, formatRatio } from '@/utils/format'
+import { PAYMENT_TYPE_LABELS, SAVING_KIND_LABELS, type Saving } from '@/types/saving'
+
+interface SavingCardProps {
+  saving: Saving
+}
+
+// 저금 목록의 카드 하나: 이름·종류·금융기관, 현재 금액, 진행률, 종류별 핵심 정보 한 줄.
+// 숫자는 모두 Backend가 계산해 준 값(balance, calculation)을 표시만 한다.
+function SavingCard({ saving }: SavingCardProps) {
+  const { calculation: calc } = saving
+
+  // 진행률: 금액 기준이 있으면 그것을, 없으면(예금·자유적립 적금) 기간 기준을 보여준다. 둘 다 없으면 null → 막대를 그리지 않는다.
+  // !== undefined로 비교하는 이유: 0%도 값이다. if (calc.amountProgress)로 쓰면 0이 false로 취급돼 빠진다.
+  const progress =
+    calc.amountProgress !== undefined
+      ? { label: '목표 달성', value: calc.amountProgress }
+      : calc.timeProgress !== undefined
+        ? { label: '기간 경과', value: calc.timeProgress }
+        : null
+
+  // 종류 이름. 적금이면 납입 방식도 붙인다 (예: "적금 · 정액")
+  const kindLabel =
+    saving.kind === 'Installment' && saving.paymentType
+      ? `${SAVING_KIND_LABELS[saving.kind]} · ${PAYMENT_TYPE_LABELS[saving.paymentType]}`
+      : SAVING_KIND_LABELS[saving.kind]
+
+  return (
+    <Card className="gap-3">
+      <CardHeader>
+        <CardDescription>
+          {kindLabel}
+          {saving.bankName && ` · ${saving.bankName}`}
+        </CardDescription>
+        <CardTitle>{saving.name}</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <MoneyText amount={saving.balance} className="text-2xl font-bold" />
+
+        {progress && (
+          <div className="flex flex-col gap-1">
+            {/* Progress는 0~100만 그린다. 목표를 넘으면(120%) 막대는 꽉 차고 글자로 실제 비율을 보여준다 */}
+            <Progress value={Math.min(progress.value, 100)} />
+            <span className="text-xs text-muted-foreground">
+              {progress.label} {formatRatio(progress.value)}
+            </span>
+          </div>
+        )}
+
+        <SavingInfoLine saving={saving} />
+      </CardContent>
+    </Card>
+  )
+}
+
+// 종류별로 가장 궁금한 정보 한 줄
+// - 자유저금: 목표 금액, 목표일까지 월 필요액
+// - 적금·예금: 만기일, 예상 세후 수령액
+function SavingInfoLine({ saving }: SavingCardProps) {
+  const { calculation: calc } = saving
+
+  if (saving.kind === 'Free') {
+    if (saving.targetAmount === undefined) return null
+    return (
+      <p className="text-sm text-muted-foreground">
+        목표 <MoneyText amount={saving.targetAmount} />
+        {calc.monthlyRequired !== undefined && (
+          <>
+            {' '}
+            · 매달 <MoneyText amount={calc.monthlyRequired} /> 필요
+          </>
+        )}
+      </p>
+    )
+  }
+
+  return (
+    <p className="text-sm text-muted-foreground">
+      {saving.maturityDate && `만기 ${formatFullDate(saving.maturityDate)}`}
+      {calc.expectedReceive !== undefined && (
+        <>
+          {' '}
+          · 예상 수령 <MoneyText amount={calc.expectedReceive} />
+        </>
+      )}
+    </p>
+  )
+}
+
+export default SavingCard
