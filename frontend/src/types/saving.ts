@@ -69,3 +69,21 @@ export const PAYMENT_TYPE_LABELS: Record<SavingPaymentType, string> = {
   Flexible: '자유적립',
   WeeklyIncreasing: '26주',
 }
+
+// 저금 등록·수정 요청 (POST/PUT /api/savings, SaveSavingRequest). 종류에 맞지 않는 칸은 보내지 않는다(undefined → JSON에서 빠짐).
+// openingAmount: 이미 가입해 진행 중인 상품의 기존 금액 (결정 D24 — 기간별 저금 합계에서는 빠진다)
+export interface SavingInput {
+  name: string
+  kind: SavingKind
+  bankName?: string
+  targetAmount?: number
+  startDate: string
+  maturityDate?: string
+  interestRate?: number
+  interestMethod?: InterestMethod
+  taxRate?: number
+  paymentType?: SavingPaymentType
+  plannedAmount?: number
+  memo?: string
+  openingAmount?: number
+}

@@ -1,10 +1,14 @@
-import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Plus } from 'lucide-react'
 import MoneyText from '@/components/common/MoneyText'
 import SavingCard from '@/components/saving/SavingCard'
+import SavingFormDialog from '@/components/saving/SavingFormDialog'
+import { Button } from '@/components/ui/button'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { getSavings, getSavingsSummary, savingsQueryKey, savingsSummaryQueryKey } from '@/services/savingService'
-import type { SavingStatus } from '@/types/saving'
+import { addSaving, getSavings, getSavingsSummary, savingsQueryKey, savingsSummaryQueryKey } from '@/services/savingService'
+import type { SavingInput, SavingStatus } from '@/types/saving'
 import { getToday } from '@/utils/yearMonth'
 
 // 탭 순서와 이름. 상태(status)별로 목록을 나눠 보여준다.
@@ -17,9 +21,11 @@ const STATUS_TABS = [
   //   value에 'Done'처럼 SavingStatus에 없는 글자를 쓰면 여기서 에러가 난다.
 ] as const satisfies readonly { value: SavingStatus; label: string; empty: string }[]
 
-// 저금 화면 (결정 D24): 전체 합계 + 상태별 목록. 등록·수정 폼은 다음 단계에서 붙인다.
+// 저금 화면 (결정 D24): 전체 합계 + 상태별 목록 + 등록 팝업
 function SavingsPage() {
   const today = getToday()
+  const queryClient = useQueryClient()
+  const [isFormOpen, setIsFormOpen] = useState(false)
 
   // [useQuery] 목록과 합계를 따로 불러온다. 두 key 모두 ['savings']로 시작하므로
   // 나중에 저금을 등록·수정하고 ['savings']를 invalidate하면 둘 다 다시 불러온다.
@@ -29,6 +35,14 @@ function SavingsPage() {
     queryKey: savingsSummaryQueryKey(today, today),
     queryFn: () => getSavingsSummary(today, today),
   })
+
+  // 등록 성공 → ['savings']로 시작하는 데이터(목록·합계)를 낡은 것으로 표시(invalidate) → 화면에 보이는 것부터 다시 불러온다.
+  // 실패하면 addSaving이 던진 ApiError가 폼까지 올라가서 팝업 안에 문구로 보인다 (팝업은 닫지 않는다)
+  async function handleSubmit(input: SavingInput) {
+    await addSaving(input)
+    setIsFormOpen(false)
+    await queryClient.invalidateQueries({ queryKey: savingsQueryKey })
+  }
 
   const loadError = savingsQuery.error ?? summaryQuery.error
   if (loadError) {
@@ -47,7 +61,13 @@ function SavingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-bold">저금</h1>
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold">저금</h1>
+        <Button onClick={() => setIsFormOpen(true)}>
+          <Plus />
+          저금 등록
+        </Button>
+      </div>
 
       <Card>
         <CardHeader>
@@ -92,6 +112,8 @@ function SavingsPage() {
           )
         })}
       </Tabs>
+
+      <SavingFormDialog open={isFormOpen} onOpenChange={setIsFormOpen} onSubmit={handleSubmit} />
     </div>
   )
 }

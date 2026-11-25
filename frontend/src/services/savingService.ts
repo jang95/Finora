@@ -1,5 +1,5 @@
 import { apiRequest } from '@/services/api'
-import type { Saving, SavingsSummary } from '@/types/saving'
+import type { Saving, SavingInput, SavingsSummary } from '@/types/saving'
 
 // 저금 API (결정 D24). 종류별 규칙 검사·금액 계산은 모두 Backend가 한다.
 
@@ -16,4 +16,9 @@ export async function getSavings(): Promise<Saving[]> {
 // 기간별 저금 합계. from = to = 오늘이면 totalBalance가 "지금 모든 저금의 합계"가 된다
 export async function getSavingsSummary(from: string, to: string): Promise<SavingsSummary> {
   return apiRequest<SavingsSummary>(`/api/savings/summary?from=${from}&to=${to}`)
+}
+
+// 등록. 종류별 필수 칸·날짜 순서 검사는 Backend가 하고, 틀리면 ApiError(message에 문구)를 던진다
+export async function addSaving(input: SavingInput): Promise<Saving> {
+  return apiRequest<Saving>('/api/savings', { method: 'POST', body: input })
 }
