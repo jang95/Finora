@@ -13,6 +13,7 @@ interface SavingCardProps {
 // 숫자는 모두 Backend가 계산해 준 값(balance, calculation)을 표시만 한다.
 function SavingCard({ saving }: SavingCardProps) {
   const { calculation: calc } = saving
+  const isActive = saving.status === 'Active'
 
   // 진행률: 금액 기준이 있으면 그것을, 없으면(예금·자유적립 적금) 기간 기준을 보여준다. 둘 다 없으면 null → 막대를 그리지 않는다.
   // !== undefined로 비교하는 이유: 0%도 값이다. if (calc.amountProgress)로 쓰면 0이 false로 취급돼 빠진다.
@@ -46,7 +47,8 @@ function SavingCard({ saving }: SavingCardProps) {
         <CardContent className="flex flex-col gap-3">
           <MoneyText amount={saving.balance} className="text-2xl font-bold" />
 
-          {progress && (
+          {/* 진행률·예상 금액은 진행 중일 때만 (완료·보관된 저금은 숨김, SavingDetailPage의 showPlan 설명 참고) */}
+          {isActive && progress && (
             <div className="flex flex-col gap-1">
               {/* Progress는 0~100만 그린다. 목표를 넘으면(120%) 막대는 꽉 차고 글자로 실제 비율을 보여준다 */}
               <Progress value={Math.min(progress.value, 100)} />
@@ -56,7 +58,7 @@ function SavingCard({ saving }: SavingCardProps) {
             </div>
           )}
 
-          <SavingInfoLine saving={saving} />
+          {isActive && <SavingInfoLine saving={saving} />}
         </CardContent>
       </Card>
     </Link>

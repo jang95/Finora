@@ -1,0 +1,154 @@
+import { useState, type FormEvent } from 'react'
+import AmountInput from '@/components/common/AmountInput'
+import MoneyText from '@/components/common/MoneyText'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import type { CloseSavingInput, Saving } from '@/types/saving'
+import { getToday } from '@/utils/yearMonth'
+
+type CloseType = CloseSavingInput['type']
+
+interface CloseSavingDialogProps {
+  // 열린 종류(만기 수령 / 중도해지). null이면 닫힘 — 열림 여부와 종류를 state 하나로 함께 쥔다
+  closeType: CloseType | null
+  onClose: () => void
+  saving: Saving
+  onSubmit: (input: CloseSavingInput) => Promise<void>
+}
+
+// 적금·예금 만기 수령 / 중도해지 팝업 (결정 D24).
+// 받은 이자를 적으면 이자 기록(+ 가계부 수입)을 남기고, 현재 금액 + 이자 전부를 출금으로 기록한 뒤 완료로 바꾼다.
+function CloseSavingDialog({ closeType, onClose, saving, onSubmit }: CloseSavingDialogProps) {
+  return (
+    // !== null: closeType이 있으면 열림. 닫기(바깥 클릭·Esc)를 누르면 onOpenChange(false) → onClose
+    <Dialog open={closeType !== null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        {closeType !== null && (
+          <>
+            <DialogHeader>
+              <DialogTitle>{closeType === 'Maturity' ? '만기 수령' : '중도해지'}</DialogTitle>
+              <DialogDescription>
+                현재 금액 <MoneyText amount={saving.balance} />과 받은 이자를 모두 꺼낸 것으로 기록하고, 저금을 완료로
+                바꿉니다.
+              </DialogDescription>
+            </DialogHeader>
+            <CloseSavingForm closeType={closeType} saving={saving} onSubmit={onSubmit} onCancel={onClose} />
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+interface CloseSavingFormProps {
+  closeType: CloseType
+  saving: Saving
+  onSubmit: (input: CloseSavingInput) => Promise<void>
+  onCancel: () => void
+}
+
+function CloseSavingForm({ closeType, saving, onSubmit, onCancel }: CloseSavingFormProps) {
+  const today = getToday()
+  // 날짜 처음 값: 만기 수령이고 만기일이 이미 지났으면 만기일, 아니면 오늘.
+  // 'YYYY-MM-DD' 문자열은 글자 순서 = 날짜 순서라서 <=로 바로 비교할 수 있다
+  const [date, setDate] = useState(() =>
+    closeType === 'Maturity' && saving.maturityDate && saving.maturityDate <= today ? saving.maturityDate : today,
+  )
+  const [interest, setInterest] = useState('')
+  const [recordAsIncome, setRecordAsIncome] = useState(true)
+  const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  // 만기 수령이면 예상 이자(세후)를 참고로 보여준다. 중도해지는 은행마다 중도해지 이율이 달라 예상할 수 없다
+  const calc = saving.calculation
+  const expectedAfterTax =
+    closeType === 'Maturity' && calc.expectedInterest !== undefined && calc.expectedTax !== undefined
+      ? { interest: calc.expectedInterest, tax: calc.expectedTax }
+      : null
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    setIsSaving(true)
+    try {
+      await onSubmit({
+        type: closeType,
+        date,
+        interest: interest === '' ? undefined : Number(interest),
+        recordInterestAsIncome: recordAsIncome,
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '처리하지 못했습니다.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="closeDate">{closeType === 'Maturity' ? '수령일' : '해지일'}</Label>
+        <Input
+          id="closeDate"
+          type="date"
+          required
+          min={saving.startDate}
+          value={date}
+          onChange={(event) => setDate(event.target.value)}
+        />
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="closeInterest">받은 이자 (세후, 선택)</Label>
+        {/* AmountInput은 1 이상만 허용한다. 이자가 없으면 비워 둔다 */}
+        <AmountInput id="closeInterest" value={interest} onChange={setInterest} />
+        {expectedAfterTax && (
+          <p className="text-xs text-muted-foreground">
+            예상 이자 <MoneyText amount={expectedAfterTax.interest} /> − 세금{' '}
+            <MoneyText amount={expectedAfterTax.tax} />. 통장에 실제로 들어온 이자를 적으세요.
+          </p>
+        )}
+      </div>
+
+      {/* 이자를 적었을 때만 의미가 있다 */}
+      {interest !== '' && (
+        <div className="flex items-start gap-2">
+          <Checkbox
+            id="closeRecordAsIncome"
+            checked={recordAsIncome}
+            onCheckedChange={(checked) => setRecordAsIncome(checked === true)}
+          />
+          {/* Checkbox 설명은 SavingEntryFormDialog 참고 */}
+          <Label htmlFor="closeRecordAsIncome">이자를 가계부 수입으로도 기록</Label>
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onCancel}>
+          취소
+        </Button>
+        <Button type="submit" disabled={isSaving}>
+          {isSaving ? '처리 중...' : closeType === 'Maturity' ? '만기 수령' : '중도해지'}
+        </Button>
+      </DialogFooter>
+    </form>
+  )
+}
+
+export default CloseSavingDialog

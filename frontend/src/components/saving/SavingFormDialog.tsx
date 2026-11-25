@@ -1,5 +1,16 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import AmountInput from '@/components/common/AmountInput'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -16,6 +27,7 @@ import {
   PAYMENT_TYPE_LABELS,
   SAVING_KIND_LABELS,
   type InterestMethod,
+  type Saving,
   type SavingInput,
   type SavingKind,
   type SavingPaymentType,
@@ -36,51 +48,72 @@ const TAX_OPTIONS = [
 interface SavingFormDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  // 저장은 부모(SavingsPage)가 한다. 컴포넌트는 입력값만 넘긴다 (TransactionFormDialog 설명 참고)
+  // 수정할 저금. 없으면(undefined) 새로 등록한다
+  saving?: Saving
+  // 수정할 때 기존 금액. 저금 응답에는 없고 상세의 기록 목록(Opening 기록)에 있어서 부모가 찾아 넘긴다
+  openingAmount?: number
+  // 저장·삭제는 부모(SavingsPage, SavingDetailPage)가 한다. 컴포넌트는 입력값만 넘긴다 (TransactionFormDialog 설명 참고)
   onSubmit: (input: SavingInput) => Promise<void>
+  // 수정할 때만 (삭제 버튼)
+  onDelete?: () => Promise<void>
 }
 
-// 저금 등록 팝업. 수정은 상세 화면을 만들 때 붙인다 (기존 금액은 상세의 기록 목록에 있어서).
-function SavingFormDialog({ open, onOpenChange, onSubmit }: SavingFormDialogProps) {
+// 저금 등록·수정 팝업
+function SavingFormDialog({ open, onOpenChange, ...formProps }: SavingFormDialogProps) {
+  const isEdit = formProps.saving !== undefined
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* 칸이 많아서 화면보다 길어질 수 있다. max-h + overflow-y-auto로 팝업 안에서 스크롤한다 */}
       <DialogContent className="max-h-[90svh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>저금 등록</DialogTitle>
-          <DialogDescription>자유저금·적금·예금을 등록하세요. 금액·이자는 저장 후 자동으로 계산됩니다.</DialogDescription>
+          <DialogTitle>{isEdit ? '저금 수정' : '저금 등록'}</DialogTitle>
+          <DialogDescription>
+            {isEdit
+              ? '종류는 바꿀 수 없습니다. 금액·이자는 저장 후 다시 계산됩니다.'
+              : '자유저금·적금·예금을 등록하세요. 금액·이자는 저장 후 자동으로 계산됩니다.'}
+          </DialogDescription>
         </DialogHeader>
-        {/* 닫히면 폼이 사라져서(unmount) 다시 열면 빈 칸부터 시작한다 (TransactionFormDialog 설명 참고) */}
-        <SavingForm onSubmit={onSubmit} onCancel={() => onOpenChange(false)} />
+        {/* 닫히면 폼이 사라져서(unmount) 다시 열면 처음 값(등록이면 빈 칸, 수정이면 그 저금 값)부터 시작한다
+            (TransactionFormDialog 설명 참고) */}
+        <SavingForm {...formProps} onCancel={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   )
 }
 
 interface SavingFormProps {
+  saving?: Saving
+  openingAmount?: number
   onSubmit: (input: SavingInput) => Promise<void>
+  onDelete?: () => Promise<void>
   onCancel: () => void
 }
 
-function SavingForm({ onSubmit, onCancel }: SavingFormProps) {
-  const [kind, setKind] = useState<SavingKind>('Installment')
+// 숫자 → 입력칸 문자열. 값이 없으면 빈 칸 (수정할 때 기존 값을 채우는 용도)
+const toText = (value: number | undefined) => value?.toString() ?? ''
+
+function SavingForm({ saving, openingAmount: initialOpening, onSubmit, onDelete, onCancel }: SavingFormProps) {
+  // 수정이면 그 저금 값으로, 등록이면 기본값으로 시작한다 (?. 와 ?? 설명은 TransactionFormDialog 참고)
+  const [kind, setKind] = useState<SavingKind>(saving?.kind ?? 'Installment')
   // 새로 가입 / 이미 가입해 진행 중인 상품. 진행 중이면 "기존 금액" 칸이 나온다 (결정 D24)
-  const [isExisting, setIsExisting] = useState(false)
-  const [name, setName] = useState('')
-  const [bankName, setBankName] = useState('')
-  const [startDate, setStartDate] = useState(() => getToday())
-  const [maturityDate, setMaturityDate] = useState('')
-  const [targetAmount, setTargetAmount] = useState('')
-  const [paymentType, setPaymentType] = useState<SavingPaymentType>('Fixed')
-  const [plannedAmount, setPlannedAmount] = useState('')
-  const [interestRate, setInterestRate] = useState('')
-  const [interestMethod, setInterestMethod] = useState<InterestMethod>('Simple')
-  const [taxRate, setTaxRate] = useState('15.4')
-  const [openingAmount, setOpeningAmount] = useState('')
-  const [memo, setMemo] = useState('')
+  // 수정할 때는 기존 금액 기록이 있으면 "이미 가입한 상품"으로 시작한다
+  const [isExisting, setIsExisting] = useState(initialOpening !== undefined)
+  const [name, setName] = useState(saving?.name ?? '')
+  const [bankName, setBankName] = useState(saving?.bankName ?? '')
+  const [startDate, setStartDate] = useState(() => saving?.startDate ?? getToday())
+  const [maturityDate, setMaturityDate] = useState(saving?.maturityDate ?? '')
+  const [targetAmount, setTargetAmount] = useState(toText(saving?.targetAmount))
+  const [paymentType, setPaymentType] = useState<SavingPaymentType>(saving?.paymentType ?? 'Fixed')
+  const [plannedAmount, setPlannedAmount] = useState(toText(saving?.plannedAmount))
+  const [interestRate, setInterestRate] = useState(toText(saving?.interestRate))
+  const [interestMethod, setInterestMethod] = useState<InterestMethod>(saving?.interestMethod ?? 'Simple')
+  const [taxRate, setTaxRate] = useState(saving?.taxRate.toString() ?? '15.4')
+  const [openingAmount, setOpeningAmount] = useState(toText(initialOpening))
+  const [memo, setMemo] = useState(saving?.memo ?? '')
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
+  const isEdit = saving !== undefined
   const isFree = kind === 'Free'
   const isInstallment = kind === 'Installment'
   const isDeposit = kind === 'Deposit'
@@ -92,6 +125,11 @@ function SavingForm({ onSubmit, onCancel }: SavingFormProps) {
   // 선택 칸은 이름에 "(선택)"을 붙인다 (목표일·연이율 칸과 같은 표시 방식)
   const plannedLabel = isPlannedRequired ? plannedBaseLabel : `${plannedBaseLabel} (선택)`
   const openingLabel = isDeposit ? '원금' : '지금까지 넣은 금액'
+
+  // 저장된 세율이 선택지에 없으면(API로 다른 값을 넣은 경우 등) 그 값도 선택지에 넣어 그대로 보이게 한다
+  const taxOptions = TAX_OPTIONS.some((o) => Number(o.value) === Number(taxRate))
+    ? TAX_OPTIONS
+    : [...TAX_OPTIONS, { value: taxRate, label: `${taxRate}%` }]
 
   // 빈 칸은 보내지 않는다 (undefined → JSON에서 빠짐 → Backend에서 null)
   const toNumber = (value: string) => (value === '' ? undefined : Number(value))
@@ -116,10 +154,24 @@ function SavingForm({ onSubmit, onCancel }: SavingFormProps) {
         interestMethod,
         taxRate: Number(taxRate),
         memo: memo.trim() || undefined,
+        // 수정에서 "새로 가입"으로 바꾸면 비워서 보낸다 → Backend가 기존 금액 기록을 지운다 (PUT은 "전체를 이 값으로 바꾸기")
         openingAmount: isExisting ? toNumber(openingAmount) : undefined,
       })
     } catch (err) {
       setError(err instanceof Error ? err.message : '저장하지 못했습니다.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  async function handleDelete() {
+    if (!onDelete) return
+    setError('')
+    setIsSaving(true)
+    try {
+      await onDelete()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '삭제하지 못했습니다.')
     } finally {
       setIsSaving(false)
     }
@@ -135,6 +187,8 @@ function SavingForm({ onSubmit, onCancel }: SavingFormProps) {
             type="button"
             variant={kind === option ? 'default' : 'outline'}
             aria-pressed={kind === option}
+            // 수정할 때는 종류를 바꿀 수 없다 (이미 있는 기록이 다른 종류 규칙에 맞지 않을 수 있어서, Backend도 거절)
+            disabled={isEdit && kind !== option}
             onClick={() => setKind(option)}
           >
             {SAVING_KIND_LABELS[option]}
@@ -255,7 +309,7 @@ function SavingForm({ onSubmit, onCancel }: SavingFormProps) {
 
       <Field id="taxRate" label="이자 세금">
         <NativeSelect id="taxRate" className="w-full" value={taxRate} onChange={(event) => setTaxRate(event.target.value)}>
-          {TAX_OPTIONS.map((option) => (
+          {taxOptions.map((option) => (
             <NativeSelectOption key={option.value} value={option.value}>
               {option.label}
             </NativeSelectOption>
@@ -305,6 +359,30 @@ function SavingForm({ onSubmit, onCancel }: SavingFormProps) {
       )}
 
       <DialogFooter>
+        {isEdit && onDelete && (
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button type="button" variant="destructive" className="sm:mr-auto" disabled={isSaving}>
+                삭제
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>이 저금을 삭제할까요?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  모든 기록과, 가계부에 함께 기록한 이자 수입도 삭제됩니다. 되돌릴 수 없습니다. 기록을 남기려면 삭제 대신
+                  보관하세요.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>취소</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={handleDelete}>
+                  삭제
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
         <Button type="button" variant="outline" onClick={onCancel}>
           취소
         </Button>

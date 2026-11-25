@@ -1,5 +1,14 @@
 import { apiRequest } from '@/services/api'
-import type { Saving, SavingDetail, SavingEntry, SavingEntryInput, SavingInput, SavingsSummary } from '@/types/saving'
+import type {
+  CloseSavingInput,
+  Saving,
+  SavingDetail,
+  SavingEntry,
+  SavingEntryInput,
+  SavingInput,
+  SavingStatus,
+  SavingsSummary,
+} from '@/types/saving'
 
 // 저금 API (결정 D24). 종류별 규칙 검사·금액 계산은 모두 Backend가 한다.
 
@@ -42,4 +51,24 @@ export async function updateSavingEntry(savingId: number, entryId: number, input
 // 기록 삭제. 이자 기록이면 연결된 가계부 수입도 함께 지워진다
 export async function deleteSavingEntry(savingId: number, entryId: number): Promise<void> {
   await apiRequest<void>(`/api/savings/${savingId}/entries/${entryId}`, { method: 'DELETE' })
+}
+
+// 수정. 종류는 바꿀 수 없다. openingAmount를 비우면 기존 금액 기록이 지워진다
+export async function updateSaving(id: number, input: SavingInput): Promise<Saving> {
+  return apiRequest<Saving>(`/api/savings/${id}`, { method: 'PUT', body: input })
+}
+
+// 삭제. 기록과, 이자로 연결된 가계부 수입도 함께 지워진다 (결정 D24)
+export async function deleteSaving(id: number): Promise<void> {
+  await apiRequest<void>(`/api/savings/${id}`, { method: 'DELETE' })
+}
+
+// 상태 변경 (진행 중 / 완료 / 보관). 적금·예금은 남은 돈이 있으면 완료로 바꿀 수 없다 (만기 수령·중도해지로) → 409
+export async function updateSavingStatus(id: number, status: SavingStatus): Promise<Saving> {
+  return apiRequest<Saving>(`/api/savings/${id}/status`, { method: 'PUT', body: { status } })
+}
+
+// 만기 수령·중도해지. 이자 기록 → 남은 금액 전부 출금 → 완료를 Backend가 한 번에(트랜잭션 하나로) 처리한다
+export async function closeSaving(id: number, input: CloseSavingInput): Promise<SavingDetail> {
+  return apiRequest<SavingDetail>(`/api/savings/${id}/close`, { method: 'POST', body: input })
 }

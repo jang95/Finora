@@ -15,7 +15,7 @@ import { getToday } from '@/utils/yearMonth'
 // as const: 배열을 "읽기 전용 + 값 그대로의 타입"으로 만든다 (value가 string이 아니라 'Active' 같은 리터럴 타입이 됨)
 const STATUS_TABS = [
   { value: 'Active', label: '진행 중', empty: '진행 중인 저금이 없습니다.' },
-  { value: 'Completed', label: '달성', empty: '달성하거나 만기 수령·해지한 저금이 없습니다.' },
+  { value: 'Completed', label: '완료', empty: '달성하거나 만기 수령·해지한 저금이 없습니다.' },
   { value: 'Archived', label: '보관', empty: '보관한 저금이 없습니다.' },
   // satisfies: 값의 모양이 이 타입에 맞는지 검사만 하고, 타입은 as const로 만든 정확한 타입을 그대로 둔다.
   //   value에 'Done'처럼 SavingStatus에 없는 글자를 쓰면 여기서 에러가 난다.

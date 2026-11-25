@@ -125,3 +125,12 @@ export interface SavingEntryInput {
   memo?: string
   recordAsIncome?: boolean
 }
+
+// 만기 수령·중도해지 요청 (POST /api/savings/{id}/close). 적금·예금만.
+// interest: 실제로 받은 이자(세후, 선택). 있으면 이자 기록(+ 가계부 수입)을 만들고, 남은 금액 전부를 출금으로 기록한 뒤 완료로 바꾼다
+export interface CloseSavingInput {
+  type: 'Maturity' | 'Cancel'
+  date: string
+  interest?: number
+  recordInterestAsIncome?: boolean
+}

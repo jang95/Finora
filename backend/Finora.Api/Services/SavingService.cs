@@ -320,6 +320,9 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
                     return ServiceResult<SavingDetailResponse>.Invalid(nameof(request.CategoryId), category.Error);
                 interestEntry.Transaction = NewIncomeTransaction(saving.UserId, now);
                 ApplyIncome(interestEntry.Transaction, interestEntry, saving, category.Id!.Value, now);
+                // 저금 기록 메모("만기 수령 이자")는 그 저금 화면 안에서 보니 이름이 없어도 되지만,
+                // 가계부에서는 어느 저금의 이자인지 알 수 있게 이름을 붙인다 (예: "○○ 예금 만기 수령 이자")
+                interestEntry.Transaction.Memo = $"{saving.Name} {interestEntry.Memo}";
             }
             db.SavingEntries.Add(interestEntry);
             balance += interest;

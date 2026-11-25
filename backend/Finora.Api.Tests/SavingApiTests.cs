@@ -391,6 +391,10 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
         Assert.NotNull(interest.TransactionId);
         var january = await client.GetFromJsonAsync<JsonElement>("/api/transactions/monthly?year=2027&month=1");
         Assert.Equal(50000m, january.GetProperty("income").GetDecimal());
+        // 가계부 이자 수입 메모에는 저금 이름이 붙는다 (기록 메모는 "만기 수령 이자")
+        Assert.Equal("만기 수령 이자", interest.Memo);
+        var ledgerMemo = january.GetProperty("days")[0].GetProperty("transactions")[0].GetProperty("memo").GetString();
+        Assert.Equal($"{saving.Name} 만기 수령 이자", ledgerMemo);
 
         // 끝난 저금은 다시 해지하거나 기록을 더할 수 없다
         var again = await client.PostAsJsonAsync($"/api/savings/{saving.Id}/close", new { type = "Maturity", date = "2027-01-10" });
