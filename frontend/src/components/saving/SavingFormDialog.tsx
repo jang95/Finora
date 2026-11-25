@@ -88,7 +88,9 @@ function SavingForm({ onSubmit, onCancel }: SavingFormProps) {
   const isPlannedRequired = isInstallment && paymentType !== 'Flexible'
 
   // 칸 이름은 종류에 따라 다르다 (같은 PlannedAmount라도 적금은 "월 납입액", 26주형은 "첫 주 금액")
-  const plannedLabel = isFree ? '매달 넣을 금액' : paymentType === 'WeeklyIncreasing' ? '첫 주 금액' : '월 납입액'
+  const plannedBaseLabel = isFree ? '매달 넣을 금액' : paymentType === 'WeeklyIncreasing' ? '첫 주 금액' : '월 납입액'
+  // 선택 칸은 이름에 "(선택)"을 붙인다 (목표일·연이율 칸과 같은 표시 방식)
+  const plannedLabel = isPlannedRequired ? plannedBaseLabel : `${plannedBaseLabel} (선택)`
   const openingLabel = isDeposit ? '원금' : '지금까지 넣은 금액'
 
   // 빈 칸은 보내지 않는다 (undefined → JSON에서 빠짐 → Backend에서 null)
@@ -181,8 +183,8 @@ function SavingForm({ onSubmit, onCancel }: SavingFormProps) {
       )}
 
       {isFree && (
-        <Field id="targetAmount" label="목표 금액">
-          <AmountInput id="targetAmount" placeholder="선택 입력" value={targetAmount} onChange={setTargetAmount} />
+        <Field id="targetAmount" label="목표 금액 (선택)">
+          <AmountInput id="targetAmount" value={targetAmount} onChange={setTargetAmount} />
         </Field>
       )}
 
@@ -192,7 +194,7 @@ function SavingForm({ onSubmit, onCancel }: SavingFormProps) {
           <AmountInput
             id="plannedAmount"
             required={isPlannedRequired}
-            placeholder={isPlannedRequired ? '0' : '선택 입력'}
+            placeholder="0"
             value={plannedAmount}
             onChange={setPlannedAmount}
           />

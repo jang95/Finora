@@ -1,11 +1,12 @@
 import { apiRequest } from '@/services/api'
-import type { Saving, SavingInput, SavingsSummary } from '@/types/saving'
+import type { Saving, SavingDetail, SavingEntry, SavingEntryInput, SavingInput, SavingsSummary } from '@/types/saving'
 
 // 저금 API (결정 D24). 종류별 규칙 검사·금액 계산은 모두 Backend가 한다.
 
 // query key 이름표. 저금을 바꾼 뒤 ['savings']를 invalidate하면 그 아래(목록·합계·상세)가 모두 다시 불러온다.
 // (TanStack Query는 앞부분이 같은 key를 모두 찾아 무효화한다 — categoriesQueryKey 설명 참고)
 export const savingsQueryKey = ['savings'] as const
+export const savingDetailQueryKey = (id: number) => [...savingsQueryKey, 'detail', id] as const
 export const savingsSummaryQueryKey = (from: string, to: string) => [...savingsQueryKey, 'summary', from, to] as const
 
 // 내 저금 목록 (진행 중 → 완료 → 보관 순, 같은 상태 안에서는 최근 등록이 위)
@@ -21,4 +22,24 @@ export async function getSavingsSummary(from: string, to: string): Promise<Savin
 // 등록. 종류별 필수 칸·날짜 순서 검사는 Backend가 하고, 틀리면 ApiError(message에 문구)를 던진다
 export async function addSaving(input: SavingInput): Promise<Saving> {
   return apiRequest<Saving>('/api/savings', { method: 'POST', body: input })
+}
+
+// 상세: 저금 + 기록 목록. 내 저금이 아니거나 없으면 404 → ApiError
+export async function getSavingDetail(id: number): Promise<SavingDetail> {
+  return apiRequest<SavingDetail>(`/api/savings/${id}`)
+}
+
+// 기록 추가. 종류별 규칙(적금·예금은 출금 불가, 예금 원금은 1번, 진행 중인 저금만)은 Backend가 확인한다
+export async function addSavingEntry(savingId: number, input: SavingEntryInput): Promise<SavingEntry> {
+  return apiRequest<SavingEntry>(`/api/savings/${savingId}/entries`, { method: 'POST', body: input })
+}
+
+// 기록 수정 (종류는 바꿀 수 없다). 이자 기록이면 연결된 가계부 수입도 Backend가 함께 고친다
+export async function updateSavingEntry(savingId: number, entryId: number, input: SavingEntryInput): Promise<SavingEntry> {
+  return apiRequest<SavingEntry>(`/api/savings/${savingId}/entries/${entryId}`, { method: 'PUT', body: input })
+}
+
+// 기록 삭제. 이자 기록이면 연결된 가계부 수입도 함께 지워진다
+export async function deleteSavingEntry(savingId: number, entryId: number): Promise<void> {
+  await apiRequest<void>(`/api/savings/${savingId}/entries/${entryId}`, { method: 'DELETE' })
 }

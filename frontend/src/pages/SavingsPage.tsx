@@ -26,6 +26,8 @@ function SavingsPage() {
   const today = getToday()
   const queryClient = useQueryClient()
   const [isFormOpen, setIsFormOpen] = useState(false)
+  // 지금 보는 탭. 등록하면 "진행 중" 탭으로 돌려서 새 카드가 바로 보이게 하려고 state로 쥔다 (제어 컴포넌트)
+  const [tab, setTab] = useState<SavingStatus>('Active')
 
   // [useQuery] 목록과 합계를 따로 불러온다. 두 key 모두 ['savings']로 시작하므로
   // 나중에 저금을 등록·수정하고 ['savings']를 invalidate하면 둘 다 다시 불러온다.
@@ -41,6 +43,7 @@ function SavingsPage() {
   async function handleSubmit(input: SavingInput) {
     await addSaving(input)
     setIsFormOpen(false)
+    setTab('Active') // 새 저금은 항상 진행 중
     await queryClient.invalidateQueries({ queryKey: savingsQueryKey })
   }
 
@@ -79,10 +82,10 @@ function SavingsPage() {
         </CardHeader>
       </Card>
 
-      {/* defaultValue: 처음 열릴 탭만 정하고, 이후 탭 전환은 Tabs가 알아서 기억한다 (비제어 컴포넌트).
-          가계부 화면은 탭에 따라 불러올 데이터가 달라서 value/onValueChange로 직접 쥐었지만(제어),
-          여기는 이미 불러온 목록을 나눠 보여주기만 해서 Tabs에 맡긴다. */}
-      <Tabs defaultValue="Active" className="gap-4">
+      {/* value/onValueChange: 탭 상태를 우리 state가 쥔다 (제어 컴포넌트, TransactionsPage 설명 참고).
+          처음에는 defaultValue로 Tabs에 맡겼지만, 등록 후 탭을 코드로 바꿔야 해서 제어 방식으로 바꿨다.
+          as: 탭 value는 STATUS_TABS에서만 나오므로 SavingStatus가 맞다 */}
+      <Tabs value={tab} onValueChange={(value) => setTab(value as SavingStatus)} className="gap-4">
         <TabsList>
           {STATUS_TABS.map((tab) => (
             <TabsTrigger key={tab.value} value={tab.value}>

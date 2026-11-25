@@ -87,3 +87,41 @@ export interface SavingInput {
   memo?: string
   openingAmount?: number
 }
+
+// 저금 기록 종류: 기존 금액 / 입금 / 출금 / 이자
+export type SavingEntryType = 'Opening' | 'Deposit' | 'Withdrawal' | 'Interest'
+
+export const ENTRY_TYPE_LABELS: Record<SavingEntryType, string> = {
+  Opening: '기존 금액',
+  Deposit: '입금',
+  Withdrawal: '출금',
+  Interest: '이자',
+}
+
+// 저금 기록 한 건. 이자를 가계부 수입으로도 기록했으면 그 거래의 id·카테고리가 함께 온다
+export interface SavingEntry {
+  id: number
+  date: string
+  type: SavingEntryType
+  amount: number // 항상 양수. 더하기/빼기는 type으로 구분한다
+  memo?: string
+  transactionId?: number
+  categoryId?: number
+  categoryName?: string
+}
+
+// 상세 (GET /api/savings/{id}): 저금 + 기록 목록(최신 날짜가 위)
+export interface SavingDetail {
+  saving: Saving
+  entries: SavingEntry[]
+}
+
+// 기록 추가·수정 요청 (SaveSavingEntryRequest). 기존 금액(Opening)은 여기로 보내지 않는다 (저금 등록·수정의 openingAmount로)
+// recordAsIncome: 이자일 때만 — 가계부 수입으로도 기록할지 (결정 D24, 기본 켬)
+export interface SavingEntryInput {
+  date: string
+  type: Exclude<SavingEntryType, 'Opening'>
+  amount: number
+  memo?: string
+  recordAsIncome?: boolean
+}

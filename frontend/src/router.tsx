@@ -9,6 +9,7 @@ import InvestmentsPage from './pages/InvestmentsPage'
 import LoginPage from './pages/LoginPage'
 import NotFoundPage from './pages/NotFoundPage'
 import RegisterPage from './pages/RegisterPage'
+import SavingDetailPage from './pages/SavingDetailPage'
 import SavingsPage from './pages/SavingsPage'
 import SettingsPage from './pages/SettingsPage'
 import StatisticsPage from './pages/StatisticsPage'
@@ -58,6 +59,8 @@ export const router = createBrowserRouter([
       { path: '/', Component: DashboardPage },
       { path: '/transactions', Component: TransactionsPage },
       { path: '/savings', Component: SavingsPage },
+      // :id — 주소의 이 자리 값을 화면에서 useParams()로 꺼낸다 (예: /savings/3 → id = '3')
+      { path: '/savings/:id', Component: SavingDetailPage },
       { path: '/assets', Component: AssetsPage },
       { path: '/investments', Component: InvestmentsPage },
       { path: '/statistics', Component: StatisticsPage },

@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import MoneyText from '@/components/common/MoneyText'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
@@ -28,31 +29,37 @@ function SavingCard({ saving }: SavingCardProps) {
       ? `${SAVING_KIND_LABELS[saving.kind]} · ${PAYMENT_TYPE_LABELS[saving.paymentType]}`
       : SAVING_KIND_LABELS[saving.kind]
 
+  // 카드 전체를 상세 화면 링크로 만든다. <a>(Link) 안에는 버튼 같은 다른 "누르는 것"을 넣지 않는다
   return (
-    <Card className="gap-3">
-      <CardHeader>
-        <CardDescription>
-          {kindLabel}
-          {saving.bankName && ` · ${saving.bankName}`}
-        </CardDescription>
-        <CardTitle>{saving.name}</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <MoneyText amount={saving.balance} className="text-2xl font-bold" />
+    <Link
+      to={`/savings/${saving.id}`}
+      className="block h-full rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      <Card className="h-full gap-3 transition-colors hover:bg-muted/50">
+        <CardHeader>
+          <CardDescription>
+            {kindLabel}
+            {saving.bankName && ` · ${saving.bankName}`}
+          </CardDescription>
+          <CardTitle>{saving.name}</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <MoneyText amount={saving.balance} className="text-2xl font-bold" />
 
-        {progress && (
-          <div className="flex flex-col gap-1">
-            {/* Progress는 0~100만 그린다. 목표를 넘으면(120%) 막대는 꽉 차고 글자로 실제 비율을 보여준다 */}
-            <Progress value={Math.min(progress.value, 100)} />
-            <span className="text-xs text-muted-foreground">
-              {progress.label} {formatRatio(progress.value)}
-            </span>
-          </div>
-        )}
+          {progress && (
+            <div className="flex flex-col gap-1">
+              {/* Progress는 0~100만 그린다. 목표를 넘으면(120%) 막대는 꽉 차고 글자로 실제 비율을 보여준다 */}
+              <Progress value={Math.min(progress.value, 100)} />
+              <span className="text-xs text-muted-foreground">
+                {progress.label} {formatRatio(progress.value)}
+              </span>
+            </div>
+          )}
 
-        <SavingInfoLine saving={saving} />
-      </CardContent>
-    </Card>
+          <SavingInfoLine saving={saving} />
+        </CardContent>
+      </Card>
+    </Link>
   )
 }
 
@@ -80,7 +87,8 @@ function SavingInfoLine({ saving }: SavingCardProps) {
   return (
     <p className="text-sm text-muted-foreground">
       {saving.maturityDate && `만기 ${formatFullDate(saving.maturityDate)}`}
-      {calc.expectedReceive !== undefined && (
+      {/* 아직 넣은 돈이 없으면(자유적립 적금 등) 예상 수령이 0원이라 오해할 수 있어 숨긴다 */}
+      {calc.expectedReceive !== undefined && calc.expectedReceive > 0 && (
         <>
           {' '}
           · 예상 수령 <MoneyText amount={calc.expectedReceive} />
