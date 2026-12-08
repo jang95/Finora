@@ -38,3 +38,7 @@ backend/Finora.Api/wwwroot/
 
 # Claude Code가 만드는 작업 폴더 (코드 아님)
 .claude/worktrees/
+
+# Python 실행 캐시 (UI UX Pro Max 스킬 스크립트를 돌리면 생긴다)
+__pycache__/
+*.pyc
