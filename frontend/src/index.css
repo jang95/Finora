@@ -63,25 +63,31 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* 디자인 방향 (결정 D28, docs/design-system.md):
+   "밝은 회색 바탕 + 흰 카드 + 파란 포인트색 하나". 회색(무채색)뿐이던 shadcn 기본 테마를
+   금융 앱에서 신뢰를 주는 파란색(primary)과 살짝 푸른 기운의 회색으로 바꿨다.
+   oklch(밝기 채도 색상각): 밝기(0~1)를 직접 조절할 수 있어 라이트/다크 대비를 맞추기 쉽다.
+   색상각 262 근처가 파랑. 회색에도 채도 0.004~0.02를 넣어 차갑고 깔끔한 느낌을 준다.
+   primary 위 흰 글자는 명암비 4.5:1 이상이 되도록 밝기를 0.53으로 잡았다 (UI UX Pro Max 접근성 규칙) */
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
+    --background: oklch(0.975 0.004 260);
+    --foreground: oklch(0.21 0.02 265);
     --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
+    --card-foreground: oklch(0.21 0.02 265);
     --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.21 0.02 265);
+    --primary: oklch(0.53 0.2 262);
+    --primary-foreground: oklch(0.99 0 0);
+    --secondary: oklch(0.955 0.008 260);
+    --secondary-foreground: oklch(0.25 0.02 265);
+    --muted: oklch(0.955 0.008 260);
+    --muted-foreground: oklch(0.5 0.02 260);
+    --accent: oklch(0.95 0.015 260);
+    --accent-foreground: oklch(0.25 0.02 265);
     --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
+    --border: oklch(0.915 0.008 260);
+    --input: oklch(0.89 0.01 260);
+    --ring: oklch(0.53 0.2 262);
     /* chart-1~5: 카테고리처럼 "서로 다른 것"을 구분하는 차트 색 (파랑·주황·청록·노랑·분홍).
        순서가 중요하다: 이웃한 색끼리 색각 이상(적록·청황)에서도 구분되도록 검사 스크립트로 확인한 순서라 바꾸지 않는다.
        위젯은 1번부터 차례로 쓰고 6번째부터는 "기타"로 묶는다 (dataviz 규칙: 색을 돌려쓰지 않는다).
@@ -91,15 +97,16 @@
     --chart-3: #1baf7a;
     --chart-4: #eda100;
     --chart-5: #e87ba4;
-    --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    /* 둥근 모서리 기준값. 카드(rounded-xl = radius × 1.4 ≈ 17px)가 요즘 앱처럼 부드럽게 보이도록 키웠다 */
+    --radius: 0.75rem;
+    --sidebar: oklch(1 0 0);
+    --sidebar-foreground: oklch(0.21 0.02 265);
+    --sidebar-primary: oklch(0.53 0.2 262);
+    --sidebar-primary-foreground: oklch(0.99 0 0);
+    --sidebar-accent: oklch(0.955 0.008 260);
+    --sidebar-accent-foreground: oklch(0.21 0.02 265);
+    --sidebar-border: oklch(0.915 0.008 260);
+    --sidebar-ring: oklch(0.53 0.2 262);
     --income: oklch(0.55 0.15 150);
     --expense: oklch(0.577 0.245 27.325);
     --gain: oklch(0.577 0.245 27.325);
@@ -109,44 +116,49 @@
 }
 
 .dark {
+    /* color-scheme: 브라우저가 직접 그리는 부분(날짜 입력칸 달력 아이콘, select 목록, 스크롤바)도 다크로 그리라고 알려준다.
+       이게 없으면 어두운 바탕 위에 어두운 달력 아이콘이 그려져 안 보인다 */
+    color-scheme: dark;
     --income: oklch(0.72 0.17 150);
     --expense: oklch(0.704 0.191 22.216);
     --gain: oklch(0.704 0.191 22.216);
     --loss: oklch(0.707 0.165 254.624);
     --chart-income: oklch(0.66 0.16 150);
     --chart-expense: oklch(0.54 0.21 27);
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
+    /* 다크: 완전한 검정 대신 남색 기운의 어두운 바탕. 카드는 바탕보다 조금 밝게 해서 그림자 없이도 층이 보이게 한다.
+       primary는 어두운 바탕에서 잘 보이도록 밝은 파랑 + 어두운 글자 */
+    --background: oklch(0.16 0.015 265);
+    --foreground: oklch(0.97 0.005 260);
+    --card: oklch(0.21 0.018 265);
+    --card-foreground: oklch(0.97 0.005 260);
+    --popover: oklch(0.23 0.018 265);
+    --popover-foreground: oklch(0.97 0.005 260);
+    --primary: oklch(0.7 0.15 258);
+    --primary-foreground: oklch(0.16 0.02 265);
+    --secondary: oklch(0.27 0.02 265);
+    --secondary-foreground: oklch(0.97 0.005 260);
+    --muted: oklch(0.27 0.02 265);
+    --muted-foreground: oklch(0.72 0.02 260);
+    --accent: oklch(0.28 0.03 262);
+    --accent-foreground: oklch(0.97 0.005 260);
     --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
+    --border: oklch(1 0 0 / 9%);
+    --input: oklch(1 0 0 / 14%);
+    --ring: oklch(0.7 0.15 258);
     /* 다크 모드용 같은 다섯 색. 어두운 카드 배경에 맞춰 밝기만 다시 잡은 값 (라이트 값을 그대로 쓰면 대비가 깨진다) */
     --chart-1: #3987e5;
     --chart-2: #d95926;
     --chart-3: #199e70;
     --chart-4: #c98500;
     --chart-5: #d55181;
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+    --sidebar: oklch(0.19 0.017 265);
+    --sidebar-foreground: oklch(0.97 0.005 260);
+    --sidebar-primary: oklch(0.7 0.15 258);
+    --sidebar-primary-foreground: oklch(0.16 0.02 265);
+    --sidebar-accent: oklch(0.27 0.02 265);
+    --sidebar-accent-foreground: oklch(0.97 0.005 260);
+    --sidebar-border: oklch(1 0 0 / 9%);
+    --sidebar-ring: oklch(0.7 0.15 258);
 }
 
 @layer base {
@@ -161,5 +173,16 @@
     }
   html {
     @apply font-sans;
+    }
+  /* 숫자 폭을 같게(tabular-nums): 금액이 바뀌어도 글자 폭이 흔들리지 않고 위아래 금액의 자릿수가 맞는다 */
+  body {
+    font-variant-numeric: tabular-nums;
+    }
+  /* OS에서 "동작 줄이기"를 켠 사람에게는 애니메이션·전환 효과를 사실상 끈다 (접근성: reduced-motion) */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+      }
     }
 }
