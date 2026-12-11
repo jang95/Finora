@@ -344,6 +344,35 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         return await GetAsync(id, cancellationToken);
     }
 
+    // ---- 기존 금액 추정 ----
+
+    // 이미 가입한 적금의 기존 금액 = 납입한 회차까지의 원금 (정액: 회차 × 월 납입액, 26주형: 1~n주차 합).
+    // DB를 쓰지 않는 계산이다. 화면이 금액을 직접 곱하지 않도록(금액 계산은 Backend decimal, 결정 D4) API로 둔다.
+    // 자유적립은 회차마다 금액이 달라 추정할 수 없어서 받지 않는다 (총액을 직접 입력)
+    public ServiceResult<OpeningEstimateResponse> EstimateOpening(OpeningEstimateRequest request)
+    {
+        var paymentType = request.PaymentType!.Value;
+        var planned = request.PlannedAmount!.Value;
+        var start = request.StartDate!.Value;
+        var maturity = request.MaturityDate!.Value;
+
+        if (paymentType == SavingPaymentType.Flexible)
+            return ServiceResult<OpeningEstimateResponse>.Invalid(nameof(request.PaymentType), "자유적립은 기존 금액을 직접 입력하세요.");
+        if (AmountError(planned) is { } amountError)
+            return ServiceResult<OpeningEstimateResponse>.Invalid(nameof(request.PlannedAmount), amountError);
+        if (maturity <= start)
+            return ServiceResult<OpeningEstimateResponse>.Invalid(nameof(request.MaturityDate), "만기일은 가입일보다 뒤여야 합니다.");
+
+        var total = SavingCalculator.TotalCount(paymentType, start, maturity);
+        // ?? : 회차를 보내지 않았으면 오늘(한국 시간)까지 돌아온 회차
+        var count = request.Count ?? SavingCalculator.DueCount(paymentType, start, maturity, KoreaTime.Today(time));
+        if (count < 0 || count > total)
+            return ServiceResult<OpeningEstimateResponse>.Invalid(nameof(request.Count), $"납입 회차는 0~{total} 사이로 입력하세요.");
+
+        return ServiceResult<OpeningEstimateResponse>.Ok(
+            new OpeningEstimateResponse(count, total, SavingCalculator.PaidByCount(paymentType, planned, count)));
+    }
+
     // ---- 기간 합계 ----
 
     // 기간별 저금 합계 + 전체 현재 금액 + 예금자보호 안내 (SavingsSummaryResponse 설명 참고)

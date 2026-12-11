@@ -185,6 +185,38 @@ public class SavingCalculatorTests
         Assert.Equal(4_041.6667m, Math.Round(interest, 4));
     }
 
+    // ---- 기존 금액 추정 (이미 가입한 적금) ----
+
+    [Theory]
+    // 정액 1년(1/1 → 다음 해 1/1): 전체 12회. 가입일 당일이 1회차, 3월 1일이면 3회차
+    [InlineData(SavingPaymentType.Fixed, "2026-01-01", 1)]
+    [InlineData(SavingPaymentType.Fixed, "2026-03-01", 3)]
+    [InlineData(SavingPaymentType.Fixed, "2026-02-28", 2)]
+    // 만기가 지나도 전체 12회를 넘지 않는다
+    [InlineData(SavingPaymentType.Fixed, "2027-06-01", 12)]
+    // 가입 전이면 0회
+    [InlineData(SavingPaymentType.Fixed, "2025-12-31", 0)]
+    // 26주형(1/1 → 7/2, 182일 = 26주): 1/15는 15일째 → 3주차
+    [InlineData(SavingPaymentType.WeeklyIncreasing, "2026-01-15", 3)]
+    [InlineData(SavingPaymentType.WeeklyIncreasing, "2026-12-31", 26)]
+    public void DueCount_CountsPaymentsUntilToday(SavingPaymentType paymentType, string today, int expected)
+    {
+        var maturity = paymentType == SavingPaymentType.Fixed ? new DateOnly(2027, 1, 1) : new DateOnly(2026, 7, 2);
+        Assert.Equal(expected, SavingCalculator.DueCount(paymentType, Jan1, maturity, DateOnly.Parse(today)));
+    }
+
+    [Fact]
+    public void PaidByCount_FixedAndWeekly()
+    {
+        // 정액: 30만 원 × 6회 = 180만 원
+        Assert.Equal(1_800_000m, SavingCalculator.PaidByCount(SavingPaymentType.Fixed, 300_000m, 6));
+        // 26주형 첫 주 1만 원, 4주차까지: 1 + 2 + 3 + 4 = 10만 원
+        Assert.Equal(100_000m, SavingCalculator.PaidByCount(SavingPaymentType.WeeklyIncreasing, 10_000m, 4));
+        // 26주 전부: 1만 × (1 + … + 26) = 1만 × 351 = 351만 원
+        Assert.Equal(3_510_000m, SavingCalculator.PaidByCount(SavingPaymentType.WeeklyIncreasing, 10_000m, 26));
+        Assert.Equal(0m, SavingCalculator.PaidByCount(SavingPaymentType.Fixed, 300_000m, 0));
+    }
+
     private static Saving NewSaving(
         SavingKind kind, DateOnly? maturity = null, decimal? rate = null, DateOnly? start = null,
         InterestMethod method = InterestMethod.Simple, SavingPaymentType? paymentType = null, decimal? planned = null) =>

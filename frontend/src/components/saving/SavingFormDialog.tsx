@@ -27,11 +27,13 @@ import {
   PAYMENT_TYPE_LABELS,
   SAVING_KIND_LABELS,
   type InterestMethod,
+  type OpeningEstimateInput,
   type Saving,
   type SavingInput,
   type SavingKind,
   type SavingPaymentType,
 } from '@/types/saving'
+import { estimateOpening } from '@/services/savingService'
 import { getToday } from '@/utils/yearMonth'
 
 // Object.keys는 string[]을 돌려준다. 이름표 객체의 키가 곧 종류 목록이라, 타입을 SavingKind[]로 알려준다 (as 설명은 TransactionsPage 참고)
@@ -334,6 +336,19 @@ function SavingForm({ saving, openingAmount: initialOpening, onSubmit, onDelete,
           hint="현재 금액에는 들어가지만, 이번 달 저금 합계에는 들어가지 않습니다."
         >
           <AmountInput id="openingAmount" required value={openingAmount} onChange={setOpeningAmount} />
+          {/* 정액·26주형 적금은 납입 회차로 기존 금액을 계산할 수 있다 (자유적립은 회차마다 금액이 달라 직접 입력) */}
+          {isInstallment && paymentType !== 'Flexible' && (
+            // [key로 초기화] key가 바뀌면 React는 이 컴포넌트를 버리고 새로 만든다 → 안의 state(회차·총 회차·오류)가 처음 값으로 돌아간다.
+            //   정액 → 26주로 바꿨을 때 "총 12회"나 이전 오류가 남지 않게 한다. (목록의 key와 같은 원리: "다른 것"으로 알려줌)
+            <OpeningEstimator
+              key={paymentType}
+              paymentType={paymentType}
+              plannedAmount={plannedAmount}
+              startDate={startDate}
+              maturityDate={maturityDate}
+              onEstimate={(amount) => setOpeningAmount(String(amount))}
+            />
+          )}
         </Field>
       ) : (
         <p className="text-sm text-muted-foreground">
@@ -391,6 +406,95 @@ function SavingForm({ saving, openingAmount: initialOpening, onSubmit, onDelete,
         </Button>
       </DialogFooter>
     </form>
+  )
+}
+
+interface OpeningEstimatorProps {
+  paymentType: OpeningEstimateInput['paymentType']
+  // 폼의 입력칸 값(문자열) 그대로 받는다. 비어 있으면 계산할 수 없다
+  plannedAmount: string
+  startDate: string
+  maturityDate: string
+  // 계산한 기존 금액을 폼의 "지금까지 넣은 금액" 칸에 넣는다 (금액 칸은 직접 고칠 수도 있다)
+  onEstimate: (amount: number) => void
+}
+
+// 납입 회차 → 기존 금액 계산 (정액: 회차 × 월 납입액, 26주형: 1~n주차 합). 계산은 Backend API가 한다.
+// 회차를 비우고 누르면 오늘까지 돌아온 회차로 계산하고, 그 회차를 칸에 채워 준다
+function OpeningEstimator({ paymentType, plannedAmount, startDate, maturityDate, onEstimate }: OpeningEstimatorProps) {
+  const [count, setCount] = useState('')
+  const [totalCount, setTotalCount] = useState<number | null>(null)
+  const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  const unit = paymentType === 'WeeklyIncreasing' ? '주' : '회'
+  // 계산에 필요한 값이 다 있어야 버튼을 켠다
+  const canEstimate = plannedAmount !== '' && startDate !== '' && maturityDate !== ''
+
+  async function handleEstimate() {
+    setError('')
+    setIsLoading(true)
+    try {
+      const result = await estimateOpening({
+        paymentType,
+        plannedAmount: Number(plannedAmount),
+        startDate,
+        maturityDate,
+        count: count === '' ? undefined : Number(count),
+      })
+      setCount(String(result.count))
+      setTotalCount(result.totalCount)
+      onEstimate(result.amount)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '계산하지 못했습니다.')
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1 rounded-md border p-3">
+      <Label htmlFor="paidCount" className="text-xs">
+        {paymentType === 'WeeklyIncreasing' ? '납입한 주 수로 계산' : '납입 회차로 계산'}
+      </Label>
+      <div className="flex items-center gap-2">
+        {/* 정수만 받는다. 비우면 오늘까지 돌아온 회차 */}
+        <Input
+          id="paidCount"
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder="오늘까지"
+          className="w-28"
+          value={count}
+          onChange={(event) => setCount(event.target.value.replace(/\D/g, '').slice(0, 3))}
+        />
+        <span className="shrink-0 text-sm text-muted-foreground">
+          {unit}
+          {totalCount !== null && ` / 총 ${totalCount}${unit}`}
+        </span>
+        {/* type="button": 폼 안의 버튼은 기본이 submit이라, 명시하지 않으면 누를 때 저장까지 돼 버린다 */}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="ml-auto"
+          disabled={!canEstimate || isLoading}
+          onClick={handleEstimate}
+        >
+          {isLoading ? '계산 중...' : '금액 계산'}
+        </Button>
+      </div>
+      {!canEstimate && (
+        <p className="text-xs text-muted-foreground">
+          {paymentType === 'WeeklyIncreasing' ? '첫 주 금액' : '월 납입액'}과 가입일·만기일을 먼저 입력하세요.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
   )
 }
 

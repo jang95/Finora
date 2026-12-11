@@ -134,3 +134,18 @@ export interface CloseSavingInput {
   interest?: number
   recordInterestAsIncome?: boolean
 }
+
+// 이미 가입한 적금(정액·26주형)의 기존 금액 추정 (GET /api/savings/opening-estimate)
+export interface OpeningEstimateInput {
+  paymentType: Exclude<SavingPaymentType, 'Flexible'> // 자유적립은 추정할 수 없다 (총액 직접 입력)
+  plannedAmount: number
+  startDate: string
+  maturityDate: string
+  count?: number // 비우면 오늘까지 돌아온 회차로 계산
+}
+
+export interface OpeningEstimate {
+  count: number // 계산에 쓴 회차
+  totalCount: number // 전체 납입 횟수 (정액 12개월 → 12, 26주형 → 26)
+  amount: number // 그 회차까지 넣은 원금 (Backend decimal 계산)
+}

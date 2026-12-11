@@ -54,3 +54,9 @@ public record SavingsSummaryResponse(
     List<BankTotalResponse> ProtectionWarnings);
 
 public record BankTotalResponse(string BankName, decimal Balance);
+
+// GET /api/savings/opening-estimate — 이미 가입한 적금의 기존 금액 추정 (결정 D24)
+// - Count: 계산에 쓴 납입 회차 (요청에 없으면 오늘까지 돌아온 회차)
+// - TotalCount: 이 상품의 전체 납입 횟수 (정액 12개월이면 12, 26주형이면 26). 화면에서 "총 ○회" 안내와 입력 범위에 쓴다
+// - Amount: 그 회차까지 넣은 원금
+public record OpeningEstimateResponse(int Count, int TotalCount, decimal Amount);

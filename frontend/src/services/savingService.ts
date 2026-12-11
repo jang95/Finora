@@ -1,6 +1,8 @@
 import { apiRequest } from '@/services/api'
 import type {
   CloseSavingInput,
+  OpeningEstimate,
+  OpeningEstimateInput,
   Saving,
   SavingDetail,
   SavingEntry,
@@ -71,4 +73,18 @@ export async function updateSavingStatus(id: number, status: SavingStatus): Prom
 // 만기 수령·중도해지. 이자 기록 → 남은 금액 전부 출금 → 완료를 Backend가 한 번에(트랜잭션 하나로) 처리한다
 export async function closeSaving(id: number, input: CloseSavingInput): Promise<SavingDetail> {
   return apiRequest<SavingDetail>(`/api/savings/${id}/close`, { method: 'POST', body: input })
+}
+
+// 이미 가입한 적금의 기존 금액 추정 (정액: 회차 × 월 납입액, 26주형: 1~n주차 합).
+// 화면에서 직접 곱하지 않고 Backend에 계산을 맡긴다 (금액 계산은 Backend decimal, 결정 D4). 저장은 하지 않는다
+// [URLSearchParams] 객체 → "a=1&b=2" 쿼리 문자열. 값을 알맞게 인코딩해 주고, 선택 값(count)을 넣고 뺄 때 편하다
+export async function estimateOpening(input: OpeningEstimateInput): Promise<OpeningEstimate> {
+  const params = new URLSearchParams({
+    paymentType: input.paymentType,
+    plannedAmount: String(input.plannedAmount),
+    startDate: input.startDate,
+    maturityDate: input.maturityDate,
+  })
+  if (input.count !== undefined) params.set('count', String(input.count))
+  return apiRequest<OpeningEstimate>(`/api/savings/opening-estimate?${params}`)
 }

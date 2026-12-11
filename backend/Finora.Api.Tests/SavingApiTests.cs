@@ -500,6 +500,49 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
     private static async Task<DetailDto> DetailAsync(HttpClient client, int id) =>
         (await client.GetFromJsonAsync<DetailDto>($"/api/savings/{id}"))!;
 
+    // ---- 기존 금액 추정 ----
+
+    private record EstimateDto(int Count, int TotalCount, decimal Amount);
+
+    [Fact]
+    public async Task EstimateOpening_WithCount_ReturnsPaidPrincipal()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+
+        var fixedResult = await client.GetFromJsonAsync<EstimateDto>(
+            "/api/savings/opening-estimate?paymentType=Fixed&plannedAmount=300000&startDate=2026-01-01&maturityDate=2027-01-01&count=6");
+        Assert.Equal(new EstimateDto(6, 12, 1_800_000m), fixedResult);
+
+        // 26주형 첫 주 1만 원, 4주차까지 = 1 + 2 + 3 + 4 = 10만 원
+        var weekly = await client.GetFromJsonAsync<EstimateDto>(
+            "/api/savings/opening-estimate?paymentType=WeeklyIncreasing&plannedAmount=10000&startDate=2026-01-01&maturityDate=2026-07-02&count=4");
+        Assert.Equal(new EstimateDto(4, 26, 100_000m), weekly);
+    }
+
+    [Fact]
+    public async Task EstimateOpening_WithoutCount_UsesPaymentsDueUntilToday()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+
+        // 이미 만기가 지난 기간이라 "오늘까지 돌아온 회차" = 전체 12회 (실행 날짜와 상관없이 같은 결과)
+        var result = await client.GetFromJsonAsync<EstimateDto>(
+            "/api/savings/opening-estimate?paymentType=Fixed&plannedAmount=100000&startDate=2020-01-01&maturityDate=2021-01-01");
+        Assert.Equal(new EstimateDto(12, 12, 1_200_000m), result);
+    }
+
+    [Theory]
+    // 자유적립은 추정 불가, 회차가 전체보다 많음, 만기일이 가입일보다 앞, 금액 0, 필수 값 빠짐
+    [InlineData("paymentType=Flexible&plannedAmount=300000&startDate=2026-01-01&maturityDate=2027-01-01", "PaymentType")]
+    [InlineData("paymentType=Fixed&plannedAmount=300000&startDate=2026-01-01&maturityDate=2027-01-01&count=13", "Count")]
+    [InlineData("paymentType=Fixed&plannedAmount=300000&startDate=2026-01-01&maturityDate=2025-01-01", "MaturityDate")]
+    [InlineData("paymentType=Fixed&plannedAmount=0&startDate=2026-01-01&maturityDate=2027-01-01", "PlannedAmount")]
+    [InlineData("paymentType=Fixed&startDate=2026-01-01&maturityDate=2027-01-01", "PlannedAmount")]
+    public async Task EstimateOpening_RejectsInvalidInput(string query, string field)
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        await AssertFieldErrorAsync(await client.GetAsync($"/api/savings/opening-estimate?{query}"), field);
+    }
+
     // 기록을 추가하고 상태 코드를 확인한다. 성공(201)이면 저장된 기록을 돌려준다
     private static async Task<EntryDto?> AddEntryAsync(HttpClient client, int savingId, object body, HttpStatusCode expected)
     {

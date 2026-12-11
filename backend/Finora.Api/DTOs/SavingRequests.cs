@@ -92,3 +92,21 @@ public record CloseSavingRequest(
     bool? RecordInterestAsIncome,
 
     int? CategoryId);
+
+// GET /api/savings/opening-estimate 쿼리 값. 아직 저장 전인 등록 폼의 값으로 계산하므로 저금 Id 없이 받는다.
+// [FromQuery]: 주소의 ?paymentType=Fixed&plannedAmount=300000… 를 이 record의 속성에 채운다
+// Count를 비우면 오늘까지 돌아온 회차로 계산한다
+public record OpeningEstimateRequest(
+    [Required(ErrorMessage = "납입 방식을 선택하세요.")]
+    SavingPaymentType? PaymentType,
+
+    [Required(ErrorMessage = "월 납입액(첫 주 금액)을 입력하세요.")]
+    decimal? PlannedAmount,
+
+    [Required(ErrorMessage = "가입일을 입력하세요.")]
+    DateOnly? StartDate,
+
+    [Required(ErrorMessage = "만기일을 입력하세요.")]
+    DateOnly? MaturityDate,
+
+    int? Count);
