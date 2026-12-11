@@ -155,6 +155,28 @@ public static class SavingCalculator
     // 26주형 납입 횟수 = 가입일~만기일의 꽉 찬 주 수 (182일이면 26주). 최소 1회
     private static int WeeklyCount(DateOnly start, DateOnly maturity) => Math.Max(1, (maturity.DayNumber - start.DayNumber) / 7);
 
+    // 전체 납입 횟수 (정액: 꽉 찬 달 수, 26주형: 꽉 찬 주 수). 정액·26주형만
+    public static int TotalCount(SavingPaymentType paymentType, DateOnly start, DateOnly maturity) =>
+        paymentType == SavingPaymentType.WeeklyIncreasing ? WeeklyCount(start, maturity) : FixedCount(start, maturity);
+
+    // today까지 돌아온 회차 수 (가입일이 1회차). 전체 횟수를 넘지 않는다. 가입일 전이면 0
+    public static int DueCount(SavingPaymentType paymentType, DateOnly start, DateOnly maturity, DateOnly today)
+    {
+        if (today < start) return 0;
+        var due = paymentType == SavingPaymentType.WeeklyIncreasing
+            ? (today.DayNumber - start.DayNumber) / 7 + 1
+            : FullMonths(start, today) + 1;
+        return Math.Min(due, TotalCount(paymentType, start, maturity));
+    }
+
+    // 회차 수만큼 넣은 원금 = 이미 가입한 상품의 "기존 금액" 추정 (결정 D24)
+    // - 정액: 월 납입액 × 회차 / 26주형: 1주차 + 2주차 + … + n주차
+    public static decimal PaidByCount(SavingPaymentType paymentType, decimal planned, int count) =>
+        paymentType == SavingPaymentType.WeeklyIncreasing ? WeeklySum(planned, count) : planned * count;
+
+    // 1주차 + 2주차 + … + w주차 = 첫 주 금액 × w(w+1)/2 (1부터 w까지의 합 공식)
+    private static decimal WeeklySum(decimal firstWeek, int weeks) => firstWeek * weeks * (weeks + 1) / 2;
+
     // 오늘까지 계획대로라면 넣었을 원금. 계획이 없는 종류(예금, 계획 금액 없는 자유저금·자유적립)는 null
     private static decimal? PlannedToDate(Saving saving, DateOnly today)
     {
@@ -165,14 +187,10 @@ public static class SavingCalculator
         switch (saving.Kind)
         {
             case SavingKind.Installment when saving.PaymentType == SavingPaymentType.Fixed && saving.MaturityDate is { } maturity:
-                // 오늘까지 돌아온 회차 수 (가입일이 1회차) — 전체 회차를 넘지 않는다
-                var dueCount = Math.Min(FullMonths(saving.StartDate, today) + 1, FixedCount(saving.StartDate, maturity));
-                return planned * dueCount;
+                return planned * DueCount(SavingPaymentType.Fixed, saving.StartDate, maturity, today);
 
             case SavingKind.Installment when saving.PaymentType == SavingPaymentType.WeeklyIncreasing && saving.MaturityDate is { } maturity:
-                // 1주차 + 2주차 + … + w주차 = 첫 주 금액 × w(w+1)/2 (1부터 w까지의 합 공식)
-                var weeks = Math.Min((today.DayNumber - saving.StartDate.DayNumber) / 7 + 1, WeeklyCount(saving.StartDate, maturity));
-                return planned * weeks * (weeks + 1) / 2;
+                return WeeklySum(planned, DueCount(SavingPaymentType.WeeklyIncreasing, saving.StartDate, maturity, today));
 
             case SavingKind.Free:
             case SavingKind.Installment when saving.PaymentType == SavingPaymentType.Flexible:

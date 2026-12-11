@@ -29,6 +29,13 @@ public class SavingsController(SavingService savings) : ControllerBase
         return result.Value!;
     }
 
+    // GET /api/savings/opening-estimate?paymentType=Fixed&plannedAmount=300000&startDate=…&maturityDate=…&count=6
+    // 이미 가입한 적금(정액·26주형)의 기존 금액 추정. 저장하지 않고 계산 결과만 돌려준다
+    // [FromQuery] record: 쿼리 값 여러 개를 record 하나로 받는다. [Required] 검사도 [ApiController]가 자동으로 한다 (빠지면 400)
+    [HttpGet("opening-estimate")]
+    public ActionResult<OpeningEstimateResponse> EstimateOpening([FromQuery] OpeningEstimateRequest request) =>
+        ToResponse(savings.EstimateOpening(request));
+
     // GET /api/savings/{id} — 저금 + 기록 목록. 내 저금이 아니면 404
     [HttpGet("{id:int}")]
     public async Task<ActionResult<SavingDetailResponse>> Get(int id, CancellationToken cancellationToken)
