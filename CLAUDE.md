@@ -30,6 +30,7 @@
 - **금액 계산은 Backend `decimal`** (DB `numeric`). float/double 금지. Frontend는 표시만 한다.
 - 화면(pages/components)에서 `fetch`를 직접 호출하지 않는다. `services/`를 거친다. service는 `services/api.ts`의 `apiRequest`를 쓴다 (오류는 `ApiError`로 통일). 화면은 TanStack Query(`useQuery`)로 불러오고, 바꾼 뒤에는 해당 queryKey를 invalidate한다.
 - 스타일은 Tailwind 클래스로 작성한다 (별도 CSS 파일 만들지 않음). 색상은 테마 토큰(`bg-background`, `text-muted-foreground`, `text-income`, `text-expense` 등)을 쓰고 색상값을 직접 쓰지 않는다.
+- 화면 디자인은 `docs/design-system.md`(결정 D28)를 따른다. UI를 만들거나 고칠 때는 저장소에 포함된 `ui-ux-pro-max` 스킬(`.claude/skills/`, Python 3 필요)을 쓴다.
 - UI 기본 컴포넌트는 직접 만들기 전에 shadcn/ui에 있는지 먼저 확인하고 `npx shadcn@latest add <name>`으로 추가한다. import 경로는 `@/`를 쓴다.
 - **저장소가 Public이다(포트폴리오용).** 비밀번호·접속 문자열·API Key·실제 금융 데이터·서버 IP·초대코드를 코드, 문서, 커밋에 넣지 않는다. 테스트/예시 데이터는 가짜로 만든다. 커밋 전에 이런 값이 섞이지 않았는지 확인한다.
 

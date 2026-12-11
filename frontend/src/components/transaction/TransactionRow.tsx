@@ -1,4 +1,6 @@
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight } from 'lucide-react'
 import MoneyText from '@/components/common/MoneyText'
+import { cn } from '@/lib/utils'
 import type { Transaction } from '@/types/transaction'
 import { formatDate } from '@/utils/format'
 
@@ -23,9 +25,27 @@ function TransactionRow({ transaction: t, onClick, showDate = false }: Transacti
     .filter(Boolean)
     .join(' · ')
 
+  // 종류별 아이콘 배지: 수입 ↙(들어옴, 초록) / 지출 ↗(나감, 빨강) / 이체 ⇄(회색).
+  // 색만으로 구분하지 않도록 모양이 다른 아이콘을 함께 쓴다 (색각 이상 배려)
+  const Icon = isTransfer ? ArrowLeftRight : t.type === 'Income' ? ArrowDownLeft : ArrowUpRight
+
   const content = (
     <>
-      <div className="min-w-0">
+      <span
+        aria-hidden="true"
+        className={cn(
+          'flex size-9 shrink-0 items-center justify-center rounded-full',
+          isTransfer
+            ? 'bg-muted text-muted-foreground'
+            : t.type === 'Income'
+              ? 'bg-income/10 text-income'
+              : 'bg-expense/10 text-expense',
+        )}
+      >
+        <Icon className="size-4" />
+      </span>
+      {/* flex-1: 아이콘과 금액 사이의 남는 폭을 모두 차지한다 */}
+      <div className="min-w-0 flex-1">
         <p className="font-medium">{isTransfer ? '이체' : t.categoryName}</p>
         {/* truncate: 너무 길면 한 줄에서 ...으로 자른다 (모바일 대비) */}
         <p className="truncate text-sm text-muted-foreground">{detail}</p>
@@ -37,11 +57,11 @@ function TransactionRow({ transaction: t, onClick, showDate = false }: Transacti
       />
     </>
   )
-  const className = 'flex w-full items-center justify-between gap-4 px-4 py-3 text-left'
+  const className = 'flex w-full items-center gap-3 px-4 py-3 text-left'
 
   // 누를 수 있는 것은 div가 아니라 button으로 만든다. 그래야 키보드(Tab, Enter)로도 선택되고 화면낭독기가 "버튼"이라고 읽는다.
   return onClick ? (
-    <button type="button" className={`${className} hover:bg-muted/50`} onClick={onClick}>
+    <button type="button" className={`${className} transition-colors hover:bg-muted/60`} onClick={onClick}>
       {content}
     </button>
   ) : (
