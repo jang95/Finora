@@ -14,6 +14,10 @@
 @theme inline {
     --color-income: var(--income);
     --color-expense: var(--expense);
+    /* 달력 주말 날짜 글자색 (text-sunday, text-saturday). 한국 달력 관습: 일요일 빨강, 토요일 파랑.
+       지출 금액(빨강)과 헷갈리지 않게 지출보다 채도를 낮춘 색을 쓴다 */
+    --color-sunday: var(--sunday);
+    --color-saturday: var(--saturday);
     --color-chart-income: var(--chart-income);
     --color-chart-expense: var(--chart-expense);
     --color-gain: var(--gain);
@@ -109,6 +113,8 @@
     --sidebar-ring: oklch(0.53 0.2 262);
     --income: oklch(0.55 0.15 150);
     --expense: oklch(0.577 0.245 27.325);
+    --sunday: oklch(0.56 0.13 20);
+    --saturday: oklch(0.52 0.13 255);
     --gain: oklch(0.577 0.245 27.325);
     --loss: oklch(0.546 0.245 262.881);
     --chart-income: oklch(0.64 0.16 150);
@@ -121,6 +127,8 @@
     color-scheme: dark;
     --income: oklch(0.72 0.17 150);
     --expense: oklch(0.704 0.191 22.216);
+    --sunday: oklch(0.74 0.11 20);
+    --saturday: oklch(0.74 0.1 255);
     --gain: oklch(0.704 0.191 22.216);
     --loss: oklch(0.707 0.165 254.624);
     --chart-income: oklch(0.66 0.16 150);
