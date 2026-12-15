@@ -1,5 +1,5 @@
 import { Fragment, useState, type FormEvent } from 'react'
-import { Plus } from 'lucide-react'
+import { ChevronDown, ChevronRight, Plus } from 'lucide-react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,6 +20,21 @@ import { flattenCategoryTree } from '@/utils/categoryTree'
 // 단계별 들여쓰기 (대분류 · 중분류 · 소분류). Tailwind는 코드에 그대로 적힌 클래스 이름만 CSS로 만들기 때문에
 // `pl-${n}`처럼 조합하지 않고 완성된 이름을 표로 둔다.
 const INDENT_BY_DEPTH: Record<number, string> = { 1: 'pl-3', 2: 'pl-8', 3: 'pl-13' }
+// 계층마다 줄 배경·왼쪽 막대·글자를 다르게 해서 들여쓰기만 보지 않아도 단계를 바로 알 수 있게 한다.
+//   대분류: 포인트 색을 옅게 깐 배경 + 진한 막대 + 굵은 글자
+//   중분류: 카드와 같은 흰 배경 + 중간 막대 + 보통 글자
+//   소분류: 회색 배경 + 옅은 막대 + 작은 회색 글자
+// border-l-4: 왼쪽 테두리만 4px. border-l-primary/40: 그 테두리 색을 primary 40% 투명도로
+const ROW_STYLE_BY_DEPTH: Record<number, string> = {
+  1: 'border-l-4 border-l-primary bg-primary/10',
+  2: 'border-l-4 border-l-primary/40 bg-card',
+  3: 'border-l-4 border-l-primary/15 bg-muted/60',
+}
+const NAME_STYLE_BY_DEPTH: Record<number, string> = {
+  1: 'font-semibold',
+  2: 'text-sm font-medium',
+  3: 'text-sm text-muted-foreground',
+}
 
 interface CategorySectionProps {
   title: string
@@ -42,6 +57,32 @@ function CategorySection({ title, categories, onAdd, onRename, onDelete }: Categ
   const [childName, setChildName] = useState('')
   const [error, setError] = useState('')
   const [isSaving, setIsSaving] = useState(false)
+  // 처음에는 하위 분류를 접어 목록이 길어져도 대분류를 빠르게 찾을 수 있다.
+  const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set())
+  const byId = new Map(categories.map((category) => [category.id, category]))
+  const childCounts = new Map<number, number>()
+  for (const category of categories) {
+    if (category.parentId !== null && byId.has(category.parentId)) {
+      childCounts.set(category.parentId, (childCounts.get(category.parentId) ?? 0) + 1)
+    }
+  }
+  const visibleRows = flattenCategoryTree(categories).filter(({ category }) => {
+    let parent = category.parentId === null ? undefined : byId.get(category.parentId)
+    while (parent) {
+      if (!expandedIds.has(parent.id)) return false
+      parent = parent.parentId === null ? undefined : byId.get(parent.parentId)
+    }
+    return true
+  })
+
+  function toggleChildren(id: number) {
+    setExpandedIds((previous) => {
+      const next = new Set(previous)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   // 추가·변경·삭제가 모두 "저장 중 표시 → 실행 → 실패하면 메시지"로 같아서 한 함수로 묶었다.
   // action: 실행할 작업을 함수로 받는다 (C#에서 Func<Task>를 넘기는 것과 같다)
@@ -100,7 +141,11 @@ function CategorySection({ title, categories, onAdd, onRename, onDelete }: Categ
       setError('카테고리 이름을 입력하세요.')
       return
     }
-    if (await run(() => onAdd(name, addingParentId))) setAddingParentId(null)
+    const parentId = addingParentId
+    if (await run(() => onAdd(name, parentId))) {
+      setExpandedIds((previous) => new Set(previous).add(parentId))
+      setAddingParentId(null)
+    }
   }
 
   // 취소하면 고치던 중에 난 오류 문구도 같이 지운다
@@ -129,13 +174,14 @@ function CategorySection({ title, categories, onAdd, onRename, onDelete }: Categ
         {categories.length === 0 ? (
           <p className="text-sm text-muted-foreground">카테고리가 없습니다.</p>
         ) : (
-          <ul className="divide-y rounded-md border">
-            {/* 부모 바로 아래에 자식이 오도록 펼친 순서. depth만큼 들여 써서 트리처럼 보인다 */}
-            {flattenCategoryTree(categories).map(({ category, depth }) => (
+          <ul className="divide-y overflow-hidden rounded-md border">
+            {/* 부모 바로 아래에 자식이 오도록 펼친 순서. depth만큼 들여 써서 트리처럼 보인다.
+                ul의 overflow-hidden: 줄마다 배경색이 있어서, 목록의 둥근 모서리 밖으로 배경이 삐져나오지 않게 자른다 */}
+            {visibleRows.map(({ category, depth }) => (
               // [Fragment] 한 카테고리마다 <li>를 2개(카테고리 줄 + 하위 추가 입력칸)까지 돌려주려고 감싼다.
               //   <>...</>와 같지만 key를 붙여야 해서 이름을 쓴다. 화면에는 아무 태그도 남지 않는다
               <Fragment key={category.id}>
-                <li className={`flex items-center gap-1 py-2 pr-2 ${INDENT_BY_DEPTH[depth]}`}>
+                <li className={`flex items-center gap-1 py-2 pr-2 ${INDENT_BY_DEPTH[depth]} ${ROW_STYLE_BY_DEPTH[depth]}`}>
                   {editingId === category.id ? (
                     // 고치는 중인 줄만 입력칸으로 바꾼다. Enter로 저장된다 (form 안의 submit 버튼)
                     <form onSubmit={handleRename} className="flex flex-1 items-center gap-2">
@@ -156,8 +202,25 @@ function CategorySection({ title, categories, onAdd, onRename, onDelete }: Categ
                     </form>
                   ) : (
                     <>
+                      {childCounts.has(category.id) ? (
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          className="size-11 shrink-0"
+                          aria-expanded={expandedIds.has(category.id)}
+                          aria-label={`${category.name} 하위 분류 ${expandedIds.has(category.id) ? '접기' : '펼치기'} (${childCounts.get(category.id)}개)`}
+                          disabled={editingId !== null || addingParentId !== null}
+                          onClick={() => toggleChildren(category.id)}
+                        >
+                          {expandedIds.has(category.id) ? <ChevronDown /> : <ChevronRight />}
+                        </Button>
+                      ) : <span aria-hidden="true" className="size-11 shrink-0" />}
                       {/* flex-1: 남은 폭을 모두 차지해서 버튼들을 오른쪽 끝으로 민다 */}
-                      <span className={`flex-1 truncate ${depth === 1 ? 'font-medium' : 'text-sm'}`}>{category.name}</span>
+                      <span className={`min-w-0 flex-1 break-words ${NAME_STYLE_BY_DEPTH[depth]}`}>
+                        {category.name}
+                        {childCounts.has(category.id) && <span className="ml-1 text-xs font-normal text-muted-foreground">{childCounts.get(category.id)}</span>}
+                      </span>
                       {/* 소분류(3단계) 아래에는 더 나눌 수 없어서 버튼을 숨긴다 */}
                       {depth < MAX_CATEGORY_DEPTH && (
                         <Button
