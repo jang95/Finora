@@ -72,6 +72,8 @@ function TransactionsPage() {
   //   달력에서 날짜를 골라뒀으면 그 날짜 → 오늘이 보고 있는 달 안이면 오늘 → 아니면 보고 있는 달의 1일
   //   (지난달을 보면서 등록하면 대개 지난달 거래라서. 저장 후 화면이 갑자기 이번 달로 바뀌지 않게)
   const today = getToday()
+  // 월별 표에서 이번 달 줄을 강조하는 데 쓴다
+  const thisMonth = getThisMonth()
   const newTransactionDate =
     (view === 'calendar' ? selectedDateInMonth : null) ??
     (today.startsWith(monthPrefix) ? today : toDateKey(yearMonth, 1))
@@ -171,7 +173,11 @@ function TransactionsPage() {
             ) : (
               <>
                 <LedgerSummary income={yearly.income} expense={yearly.expense} balance={yearly.balance} />
-                <MonthlyBalanceTable months={yearly.months} onSelectMonth={openMonth} />
+                <MonthlyBalanceTable
+                  months={yearly.months}
+                  onSelectMonth={openMonth}
+                  currentMonth={thisMonth.year === year ? thisMonth.month : null}
+                />
               </>
             )}
           </TabsContent>

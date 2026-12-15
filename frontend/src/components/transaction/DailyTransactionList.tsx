@@ -47,13 +47,14 @@ function DailyTransactionList({ days, onSelect }: DailyTransactionListProps) {
 }
 
 // 날짜 제목 줄: "10월 7일 (수)"  ···  +수입  -지출 (0원인 쪽은 생략)
+// 날짜를 진한 글자로 두어, 긴 목록을 훑을 때 날짜 경계가 눈에 먼저 들어오게 한다
 function DayHeader({ day }: { day: DailyTransactions }) {
   return (
-    <div className="flex items-center justify-between gap-4 border-b bg-muted/50 px-4 py-2 text-xs font-medium">
-      <span className="text-muted-foreground">{formatDate(day.date)}</span>
-      <span className="flex gap-3">
-        {day.income > 0 && <MoneyText amount={day.income} tone="income" />}
-        {day.expense > 0 && <MoneyText amount={day.expense} tone="expense" />}
+    <div className="flex items-center justify-between gap-4 border-b bg-muted px-4 py-2.5 text-xs">
+      <span className="text-sm font-semibold">{formatDate(day.date)}</span>
+      <span className="flex gap-3 font-medium">
+        {day.income > 0 && <span className="text-income">+<MoneyText amount={day.income} /></span>}
+        {day.expense > 0 && <span className="text-expense">-<MoneyText amount={day.expense} /></span>}
       </span>
     </div>
   )
