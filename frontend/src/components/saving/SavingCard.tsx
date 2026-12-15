@@ -3,6 +3,7 @@ import MoneyText from '@/components/common/MoneyText'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { formatFullDate, formatRatio } from '@/utils/format'
+import { KIND_ICONS } from '@/components/saving/kindIcons'
 import { PAYMENT_TYPE_LABELS, SAVING_KIND_LABELS, type Saving } from '@/types/saving'
 
 interface SavingCardProps {
@@ -14,6 +15,7 @@ interface SavingCardProps {
 function SavingCard({ saving }: SavingCardProps) {
   const { calculation: calc } = saving
   const isActive = saving.status === 'Active'
+  const KindIcon = KIND_ICONS[saving.kind]
 
   // 진행률: 금액 기준이 있으면 그것을, 없으면(예금·자유적립 적금) 기간 기준을 보여준다. 둘 다 없으면 null → 막대를 그리지 않는다.
   // !== undefined로 비교하는 이유: 0%도 값이다. if (calc.amountProgress)로 쓰면 0이 false로 취급돼 빠진다.
@@ -36,25 +38,36 @@ function SavingCard({ saving }: SavingCardProps) {
       to={`/savings/${saving.id}`}
       className="block h-full rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
-      <Card className="h-full gap-3 transition-colors hover:bg-muted/50">
-        <CardHeader>
-          <CardDescription>
-            {kindLabel}
-            {saving.bankName && ` · ${saving.bankName}`}
-          </CardDescription>
-          <CardTitle>{saving.name}</CardTitle>
+      <Card className="h-full gap-3 transition-colors hover:bg-primary/5">
+        {/* 아이콘 배지 + 이름·종류. 배지는 거래 줄(TransactionRow)과 같은 동그라미 모양 */}
+        <CardHeader className="flex flex-row items-center gap-3">
+          <span
+            aria-hidden="true"
+            className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
+          >
+            <KindIcon className="size-5" />
+          </span>
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <CardTitle className="truncate">{saving.name}</CardTitle>
+            <CardDescription className="truncate">
+              {kindLabel}
+              {saving.bankName && ` · ${saving.bankName}`}
+            </CardDescription>
+          </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <MoneyText amount={saving.balance} className="text-2xl font-bold" />
+          <MoneyText amount={saving.balance} className="text-2xl font-bold tracking-tight [overflow-wrap:anywhere]" />
 
           {/* 진행률·예상 금액은 진행 중일 때만 (완료·보관된 저금은 숨김, SavingDetailPage의 showPlan 설명 참고) */}
           {isActive && progress && (
             <div className="flex flex-col gap-1">
               {/* Progress는 0~100만 그린다. 목표를 넘으면(120%) 막대는 꽉 차고 글자로 실제 비율을 보여준다 */}
-              <Progress value={Math.min(progress.value, 100)} />
-              <span className="text-xs text-muted-foreground">
-                {progress.label} {formatRatio(progress.value)}
-              </span>
+              {/* 글자를 막대 위 양 끝에 둔다: 왼쪽 무엇의 진행률인지, 오른쪽 비율(굵게) */}
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-muted-foreground">{progress.label}</span>
+                <span className="font-semibold text-primary">{formatRatio(progress.value)}</span>
+              </div>
+              <Progress value={Math.min(progress.value, 100)} className="h-2" />
             </div>
           )}
 

@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { PiggyBank, Plus } from 'lucide-react'
 import MoneyText from '@/components/common/MoneyText'
 import SavingCard from '@/components/saving/SavingCard'
 import SavingFormDialog from '@/components/saving/SavingFormDialog'
 import { Button } from '@/components/ui/button'
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { addSaving, getSavings, getSavingsSummary, savingsQueryKey, savingsSummaryQueryKey } from '@/services/savingService'
 import type { SavingInput, SavingStatus } from '@/types/saving'
@@ -72,14 +72,22 @@ function SavingsPage() {
         </Button>
       </div>
 
-      <Card>
+      {/* 대표 카드: 대시보드 총자산 카드와 같은 모양 (포인트 색 바탕, 다크 모드는 옅은 바탕. DashboardPage 설명 참고).
+          화면에서 가장 중요한 숫자 하나만 진하게 강조한다 */}
+      <Card className="bg-primary text-primary-foreground ring-0 dark:bg-primary/20 dark:text-foreground dark:ring-1 dark:ring-primary/30">
         <CardHeader>
           {/* 보관한 저금도 돈은 남아 있으므로 합계에 포함된다 */}
-          <CardDescription>전체 저금</CardDescription>
-          <CardTitle className="text-2xl font-bold">
+          <CardDescription className="flex items-center gap-1.5 font-medium text-primary-foreground dark:text-foreground">
+            <PiggyBank className="size-4" aria-hidden="true" />
+            전체 저금
+          </CardDescription>
+          <CardTitle className="text-3xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-4xl">
             <MoneyText amount={summary.totalBalance} />
           </CardTitle>
         </CardHeader>
+        <CardContent className="text-sm">
+          진행 중 {savings.filter((s) => s.status === 'Active').length}개
+        </CardContent>
       </Card>
 
       {/* value/onValueChange: 탭 상태를 우리 state가 쥔다 (제어 컴포넌트, TransactionsPage 설명 참고).
@@ -100,7 +108,17 @@ function SavingsPage() {
           return (
             <TabsContent key={tab.value} value={tab.value}>
               {items.length === 0 ? (
-                <p className="py-6 text-center text-sm text-muted-foreground">{tab.empty}</p>
+                // 빈 화면: 카드 안에 아이콘 + 안내. 진행 중 탭이면 바로 등록할 수 있는 버튼도 둔다 (빈 화면에서 다음 행동을 알려주기)
+                <Card className="items-center gap-3 py-10 text-center text-sm text-muted-foreground">
+                  <PiggyBank className="size-8 text-muted-foreground/60" aria-hidden="true" />
+                  {tab.empty}
+                  {tab.value === 'Active' && (
+                    <Button variant="outline" onClick={() => setIsFormOpen(true)}>
+                      <Plus />
+                      저금 등록
+                    </Button>
+                  )}
+                </Card>
               ) : (
                 // 모바일 1열 → md 2열 → xl 3열
                 <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
