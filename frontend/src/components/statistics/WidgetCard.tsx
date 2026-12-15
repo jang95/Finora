@@ -20,12 +20,14 @@ interface WidgetCardProps {
 function WidgetCard({ title, description, isStale, error, isLoading, children }: WidgetCardProps) {
   return (
     // h-full: 격자에서 옆 칸 위젯과 높이를 맞춘다 (한 줄에 둘이 나란히 올 때 아래가 비지 않게)
-    <Card className={cn('h-full', isStale && 'opacity-60')}>
-      <CardHeader>
+    <Card className={cn('h-full gap-0 overflow-hidden pt-0', isStale && 'opacity-60')}>
+      {/* 머리글 띠: 바탕(옅은 포인트 색)과 확실히 구분되도록 포인트 색을 12% 깔고, 아래에 2px 포인트 색 선을 긋는다.
+          bg-primary/12 = primary 12% 투명도. border-b-2 = 아래 테두리만 2px */}
+      <CardHeader className="border-b-2 border-primary/40 bg-primary/12 pt-4 pb-4">
         <CardTitle>{title}</CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
       </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+      <CardContent className="flex flex-col gap-4 pt-5">
         {error ? (
           <p role="alert" className="text-destructive">
             {error.message}

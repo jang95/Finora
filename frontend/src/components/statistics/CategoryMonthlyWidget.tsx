@@ -50,7 +50,7 @@ function StackedChart({ data }: { data: CategoryMonthly }) {
     <>
       <ChartContainer config={config} className="aspect-auto h-64 w-full">
         <BarChart data={chartData} barSize={24} accessibilityLayer>
-          <CartesianGrid vertical={false} />
+          <CartesianGrid vertical={false} strokeDasharray="3 4" />
           <XAxis dataKey="label" tickLine={false} axisLine={false} />
           <YAxis tickFormatter={formatMoneyCompact} tickLine={false} axisLine={false} width={48} />
           <MoneyTooltip config={config} />

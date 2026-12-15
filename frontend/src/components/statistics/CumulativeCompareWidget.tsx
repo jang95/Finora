@@ -88,14 +88,14 @@ function CumulativeChart({ current, previous }: { current: DailyTotal[]; previou
 
       <ChartContainer config={chartConfig} className="aspect-auto h-56 w-full">
         <LineChart data={chartData} margin={{ left: 0, right: 8 }} accessibilityLayer>
-          <CartesianGrid vertical={false} />
+          <CartesianGrid vertical={false} strokeDasharray="3 4" />
           <XAxis dataKey="day" tickFormatter={(day) => `${day}일째`} tickLine={false} axisLine={false} minTickGap={24} />
           <YAxis tickFormatter={formatMoneyCompact} tickLine={false} axisLine={false} width={48} />
           <MoneyTooltip config={chartConfig} labelFormatter={(label) => `${label}일째`} />
           {/* 선이 둘이라 범례가 필요하다 (색만으로 구분하게 두지 않는다) */}
           <ChartLegend content={<ChartLegendContent />} itemSorter={null} />
           <Line dataKey="current" type="monotone" stroke="var(--color-current)" strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
-          <Line dataKey="previous" type="monotone" stroke="var(--color-previous)" strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
+          <Line dataKey="previous" type="monotone" stroke="var(--color-previous)" strokeWidth={2} strokeDasharray="6 4" dot={false} activeDot={{ r: 4 }} />
         </LineChart>
       </ChartContainer>
 

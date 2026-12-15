@@ -49,7 +49,7 @@ function TotalAssetsChart({ totals }: { totals: MonthlyTotal[] }) {
     <>
       <ChartContainer config={chartConfig} className="aspect-auto h-56 w-full">
         <AreaChart data={chartData} margin={{ left: 0, right: 8 }} accessibilityLayer>
-          <CartesianGrid vertical={false} />
+          <CartesianGrid vertical={false} strokeDasharray="3 4" />
           <XAxis dataKey="label" tickLine={false} axisLine={false} />
           <YAxis tickFormatter={formatMoneyCompact} tickLine={false} axisLine={false} width={52} />
           {/* 누적이 음수(지출이 수입보다 많이 쌓임)일 수 있어서 0 기준선을 둔다 */}

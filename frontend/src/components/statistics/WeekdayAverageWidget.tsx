@@ -54,7 +54,7 @@ function WeekdayChart({ weekdays }: { weekdays: WeekdayAverage[] }) {
     <>
       <ChartContainer config={chartConfig} className="aspect-auto h-48 w-full">
         <BarChart data={chartData} barSize={24} accessibilityLayer>
-          <CartesianGrid vertical={false} />
+          <CartesianGrid vertical={false} strokeDasharray="3 4" />
           <XAxis dataKey="label" tickLine={false} axisLine={false} />
           <YAxis tickFormatter={formatMoneyCompact} tickLine={false} axisLine={false} width={48} />
           {/* 툴팁 제목: '수요일 (2일 평균)' */}
