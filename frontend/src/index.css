@@ -186,3 +186,44 @@
       }
     }
 }
+/* 포인트 색 선택(결정 D29). index.html의 스크립트가 <html data-accent="...">를 붙이면
+   [data-accent="violet"] 같은 속성 선택자가 맞아서 --primary 변수만 바꾼다. 파랑은 위 :root 기본값이라 따로 없다.
+   수입·지출(income/expense)과 차트(chart-*) 색은 의미가 있는 색이라 바꾸지 않는다. */
+:root[data-accent="violet"] { --primary: oklch(0.49 0.18 300); --ring: var(--primary); --sidebar-primary: var(--primary); --sidebar-ring: var(--primary); }
+:root[data-accent="teal"] { --primary: oklch(0.46 0.09 190); --ring: var(--primary); --sidebar-primary: var(--primary); --sidebar-ring: var(--primary); }
+:root[data-accent="navy"] { --primary: oklch(0.36 0.1 262); --ring: var(--primary); --sidebar-primary: var(--primary); --sidebar-ring: var(--primary); }
+:root[data-accent="orange"] { --primary: oklch(0.52 0.15 48); --ring: var(--primary); --sidebar-primary: var(--primary); --sidebar-ring: var(--primary); }
+:root.dark[data-accent="violet"] { --primary: oklch(0.74 0.13 300); }
+:root.dark[data-accent="teal"] { --primary: oklch(0.74 0.11 190); }
+/* 남색은 다크 모드에서 밝게 하면 파랑과 비슷해져서, 채도를 낮춰(0.07) 회색빛 남색으로 구분한다 */
+:root.dark[data-accent="navy"] { --primary: oklch(0.74 0.07 255); }
+:root.dark[data-accent="orange"] { --primary: oklch(0.77 0.13 55); }
+
+/* color-mix(in oklch, A 6%, B): A를 6%, B를 94% 섞은 색. 포인트 색이 바탕과 탐색 영역에도 은은하게 이어지도록 한다.
+   차트 데이터 색과 수입·지출의 의미 색은 독립적으로 유지한다. */
+:root {
+    --background: color-mix(in oklch, var(--primary) 6%, white);
+    --sidebar: color-mix(in oklch, var(--primary) 4%, white);
+    --secondary: color-mix(in oklch, var(--primary) 8%, white);
+    --muted: color-mix(in oklch, var(--primary) 7%, white);
+    --accent: color-mix(in oklch, var(--primary) 11%, white);
+    --sidebar-accent: color-mix(in oklch, var(--primary) 10%, white);
+    --border: color-mix(in oklch, var(--primary) 18%, white);
+    --sidebar-border: var(--border);
+}
+:root.dark {
+    --background: color-mix(in oklch, var(--primary) 8%, oklch(0.13 0.01 260));
+    --sidebar: color-mix(in oklch, var(--primary) 11%, oklch(0.14 0.01 260));
+    --secondary: color-mix(in oklch, var(--primary) 13%, oklch(0.22 0.01 260));
+    --muted: color-mix(in oklch, var(--primary) 11%, oklch(0.22 0.01 260));
+    --accent: color-mix(in oklch, var(--primary) 19%, oklch(0.2 0.01 260));
+    --sidebar-accent: var(--accent);
+    --border: color-mix(in oklch, var(--primary) 18%, oklch(0.25 0.01 260));
+    --sidebar-border: var(--border);
+}
+/* 설정 화면 색 견본 동그라미. 선택 전 색을 보여줘야 해서 --primary가 아닌 각 색의 값을 직접 쓴다 */
+.appearance-swatch-blue { background: oklch(0.53 0.2 262); }
+.appearance-swatch-violet { background: oklch(0.49 0.18 300); }
+.appearance-swatch-teal { background: oklch(0.46 0.09 190); }
+.appearance-swatch-navy { background: oklch(0.36 0.1 262); }
+.appearance-swatch-orange { background: oklch(0.52 0.15 48); }

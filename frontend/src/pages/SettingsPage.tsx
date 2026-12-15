@@ -3,6 +3,7 @@ import AccountCard from '@/components/settings/AccountCard'
 import CategorySection from '@/components/settings/CategorySection'
 import PasswordChangeCard from '@/components/settings/PasswordChangeCard'
 import ServerStatusCard from '@/components/settings/ServerStatusCard'
+import AppearanceCard from '@/components/settings/AppearanceCard'
 import {
   addCategory,
   categoriesQueryKey,
@@ -58,6 +59,8 @@ function SettingsPage() {
   return (
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-bold">설정</h1>
+
+      <AppearanceCard />
 
       {isPending ? (
         <p className="text-muted-foreground">불러오는 중...</p>

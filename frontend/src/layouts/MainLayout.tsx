@@ -47,11 +47,11 @@ function MainLayout() {
                 className={({ isActive }) =>
                   cn(
                     // min-h-14: 손가락으로 누르기 쉬운 높이(56px, 최소 44px 이상 권장). transition-colors: 색이 부드럽게 바뀜
-                    'flex min-h-14 flex-col items-center justify-center gap-1 text-xs font-medium transition-colors md:min-h-0 md:flex-row md:justify-start md:gap-3 md:rounded-xl md:px-3 md:py-2.5 md:text-sm',
+                    'flex min-h-14 flex-col items-center justify-center gap-1 text-xs font-medium transition-colors md:min-h-0 md:flex-row md:justify-start md:gap-3 md:rounded-lg md:px-3 md:py-2.5 md:text-sm',
                     // 선택된 메뉴: 진한 색으로 꽉 채우지 않고 primary를 10%만 깐 옅은 배경 + primary 글자 (요즘 많이 쓰는 방식)
                     // bg-primary/10 = primary 색을 투명도 10%로
                     isActive
-                      ? 'text-primary md:bg-primary/10 md:font-semibold'
+                      ? 'text-primary md:bg-primary/15 md:font-semibold md:shadow-[inset_3px_0_0_var(--primary)]'
                       : 'text-muted-foreground hover:text-foreground md:hover:bg-sidebar-accent',
                   )
                 }
