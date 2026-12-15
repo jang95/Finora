@@ -66,7 +66,8 @@ function MainLayout() {
       {/* max-w-6xl + mx-auto: 아주 넓은 모니터에서 내용이 끝없이 늘어나지 않고 가운데에 모이게 한다.
           pb-28: 모바일에서 마지막 내용이 하단 탭에 가려지지 않도록 아래 여백을 탭 높이보다 크게 둔다 */}
       <main className="min-w-0 flex-1 px-4 pt-5 pb-28 md:px-8 md:py-8">
-        <div className="mx-auto w-full max-w-6xl">
+        {/* 2xl(1536px) 이상에서는 최대 폭도 한 단계(max-w-7xl) 넓힌다 (index.css의 큰 화면 글자 확대와 함께) */}
+        <div className="mx-auto w-full max-w-6xl 2xl:max-w-7xl">
           <Outlet />
         </div>
       </main>
