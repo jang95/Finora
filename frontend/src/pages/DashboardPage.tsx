@@ -5,6 +5,8 @@ import { Link } from 'react-router'
 import MoneyText from '@/components/common/MoneyText'
 import PeriodPicker from '@/components/common/PeriodPicker'
 import TransactionRow from '@/components/transaction/TransactionRow'
+import CategoryDonutWidget from '@/components/statistics/CategoryDonutWidget'
+import MonthlyTotalsWidget from '@/components/statistics/MonthlyTotalsWidget'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
@@ -70,14 +72,14 @@ function DashboardPage() {
           isPlaceholderData: 지금 보이는 숫자가 이전 기간 것(새 기간 불러오는 중)이면 흐리게 */}
       <div
         className={cn(
-          'grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-4',
+          'grid grid-cols-2 gap-4 transition-opacity lg:grid-cols-4',
           summaryQuery.isPlaceholderData && 'opacity-60',
         )}
       >
         {/* 대표 카드: 화면에서 가장 중요한 숫자(총자산)를 primary 바탕에 크게 보여준다.
             한 화면에 진하게 칠한 강조는 이것 하나만 둔다 (시선이 한 곳에 모이도록) */}
         {/* 다크 모드에서는 밝은 파랑 덩어리가 너무 튀어서, 파랑을 20%만 깐 어두운 카드 + 일반 글자색으로 바꾼다 */}
-        <Card className="bg-primary text-primary-foreground ring-0 sm:col-span-2 dark:bg-primary/20 dark:text-foreground dark:ring-1 dark:ring-primary/30">
+        <Card className="col-span-2 bg-primary text-primary-foreground ring-0 dark:bg-primary/20 dark:text-foreground dark:ring-1 dark:ring-primary/30">
           <CardHeader>
             {/* 가계부 기준: 기간 마지막 날까지 모든 거래의 수입 − 지출 (결정 D17) */}
             <CardDescription className="flex items-center gap-1.5 font-medium text-primary-foreground dark:text-foreground">
@@ -99,6 +101,11 @@ function DashboardPage() {
 
         <StatCard label="수입" icon={ArrowDownLeft} tone="income" amount={summary.income} />
         <StatCard label="지출" icon={ArrowUpRight} tone="expense" amount={summary.expense} />
+      </div>
+
+      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+        <CategoryDonutWidget period={period} />
+        <MonthlyTotalsWidget period={period} />
       </div>
 
       <Card className="gap-0 pb-0">
@@ -158,9 +165,10 @@ function StatCard({
           </span>
           {label}
         </CardDescription>
-        {/* whitespace-nowrap: 금액이 커져도 "원"이 다음 줄로 넘어가지 않게 한 줄로 둔다.
-            lg(4열)에서는 카드가 좁아지므로 글자를 한 단계 줄였다가 xl(1280px)에서 다시 키운다 */}
-        <CardTitle className="mt-2 text-2xl font-bold tracking-tight whitespace-nowrap lg:text-lg xl:text-2xl">
+        {/* 모바일에서도 2열이라 카드가 좁다: 기본 text-base → sm부터 text-lg → xl(1280px)에서 text-2xl.
+            [overflow-wrap:anywhere]: "1,234,567,890"처럼 띄어쓰기 없는 긴 숫자는 break-words로는 줄이 안 바뀌어
+            카드 밖으로 넘친다. anywhere는 정말 들어갈 자리가 없을 때만 글자 사이에서 줄을 바꿔 잘림을 막는다 */}
+        <CardTitle className="mt-2 text-base font-bold tracking-tight [overflow-wrap:anywhere] sm:text-lg xl:text-2xl">
           <MoneyText amount={amount} tone={tone} />
         </CardTitle>
       </CardHeader>
