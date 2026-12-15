@@ -1,3 +1,4 @@
+import { ReceiptText } from 'lucide-react'
 import MoneyText from '@/components/common/MoneyText'
 import TransactionRow from '@/components/transaction/TransactionRow'
 import { Card } from '@/components/ui/card'
@@ -11,8 +12,14 @@ interface DailyTransactionListProps {
 
 // 날짜별로 묶은 거래 목록. 날짜 제목 줄에 그날 수입/지출 소계를 붙인다.
 function DailyTransactionList({ days, onSelect }: DailyTransactionListProps) {
+  // 빈 화면도 카드 안에 아이콘과 함께 보여준다. 글자만 덩그러니 있으면 화면이 깨진 것처럼 보인다
   if (days.length === 0) {
-    return <p className="text-muted-foreground">거래 내역이 없습니다.</p>
+    return (
+      <Card className="items-center gap-2 py-10 text-center text-sm text-muted-foreground">
+        <ReceiptText className="size-8 text-muted-foreground/60" aria-hidden="true" />
+        거래 내역이 없습니다.
+      </Card>
+    )
   }
 
   return (
