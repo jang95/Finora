@@ -19,6 +19,7 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
     public DbSet<Transaction> Transactions => Set<Transaction>();
     public DbSet<Saving> Savings => Set<Saving>();
     public DbSet<SavingEntry> SavingEntries => Set<SavingEntry>();
+    public DbSet<Account> Accounts => Set<Account>();
     public DbSet<DashboardLayout> DashboardLayouts => Set<DashboardLayout>();
 
     // Global Query Filter에서 쓰는 현재 사용자 Id.
@@ -148,6 +149,22 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
                 .WithMany()
                 .HasForeignKey(x => x.TransactionId)
                 .OnDelete(DeleteBehavior.SetNull);
+
+            e.HasQueryFilter(x => x.UserId == CurrentUserId);
+        });
+
+        // 계좌 (결정 D30)
+        modelBuilder.Entity<Account>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(50);
+            e.Property(x => x.Type).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.OpeningBalance).HasPrecision(18, 2);
+            // 한 사용자 안에서 계좌 이름은 하나만. UserId로 시작하는 인덱스라 "내 계좌 목록" 조회에도 쓰인다
+            e.HasIndex(x => new { x.UserId, x.Name }).IsUnique();
+            e.HasOne<FinoraUser>()
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
 
             e.HasQueryFilter(x => x.UserId == CurrentUserId);
         });

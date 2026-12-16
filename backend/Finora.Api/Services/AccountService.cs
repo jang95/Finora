@@ -1,0 +1,118 @@
+using Finora.Api.Auth;
+using Finora.Api.Data;
+using Finora.Api.Data.Entities;
+using Finora.Api.DTOs;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace Finora.Api.Services;
+
+// 계좌 등록·수정·삭제 (결정 D30).
+// db.Accounts는 Global Query Filter로 항상 "현재 사용자 것"만 보인다 → 다른 사람의 계좌 Id는 404가 된다.
+public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimeProvider time)
+{
+    private const string DuplicateNameMessage = "같은 이름의 계좌가 이미 있습니다.";
+
+    // 목록: 사용 중인 계좌 먼저, 그 안에서는 등록한 순서
+    public Task<List<AccountResponse>> GetAllAsync(CancellationToken cancellationToken) =>
+        ToResponses(db.Accounts.OrderByDescending(a => a.IsActive).ThenBy(a => a.Id)).ToListAsync(cancellationToken);
+
+    public async Task<ServiceResult<AccountResponse>> CreateAsync(SaveAccountRequest request, CancellationToken cancellationToken)
+    {
+        if (await ValidateAsync(request, exceptId: null, cancellationToken) is { } error)
+            return ServiceResult<AccountResponse>.Invalid(error.Field, error.Message);
+
+        var now = DateTime.UtcNow;
+        var account = new Account
+        {
+            // 소유자는 요청 값이 아니라 인증 정보에서 정한다. (CLAUDE.md 규칙)
+            UserId = currentUser.Id ?? throw new InvalidOperationException("로그인한 사용자가 없습니다."),
+            IsActive = true,
+            CreatedAt = now,
+        };
+        Apply(account, request, now);
+        db.Accounts.Add(account);
+        if (!await TrySaveAsync(cancellationToken))
+            return ServiceResult<AccountResponse>.Invalid(nameof(request.Name), DuplicateNameMessage);
+        return ServiceResult<AccountResponse>.Ok(await GetResponseAsync(account.Id, cancellationToken));
+    }
+
+    public async Task<ServiceResult<AccountResponse>> UpdateAsync(int id, SaveAccountRequest request, CancellationToken cancellationToken)
+    {
+        var account = await db.Accounts.FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
+        if (account is null) return ServiceResult<AccountResponse>.NotFound();
+        if (await ValidateAsync(request, exceptId: id, cancellationToken) is { } error)
+            return ServiceResult<AccountResponse>.Invalid(error.Field, error.Message);
+
+        Apply(account, request, DateTime.UtcNow);
+        if (!await TrySaveAsync(cancellationToken))
+            return ServiceResult<AccountResponse>.Invalid(nameof(request.Name), DuplicateNameMessage);
+        return ServiceResult<AccountResponse>.Ok(await GetResponseAsync(id, cancellationToken));
+    }
+
+    public async Task<ServiceResult<bool>> DeleteAsync(int id, CancellationToken cancellationToken)
+    {
+        var account = await db.Accounts.FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
+        if (account is null) return ServiceResult<bool>.NotFound();
+
+        db.Accounts.Remove(account);
+        await db.SaveChangesAsync(cancellationToken);
+        return ServiceResult<bool>.Ok(true);
+    }
+
+    // ---- 내부 도우미 ----
+
+    // 계좌 → 응답. 거래에 계좌를 연결하면(다음 단계) Balance에 기준일부터의 거래 합계를 더한다. 지금은 기준 금액이 곧 잔액이다
+    private static IQueryable<AccountResponse> ToResponses(IQueryable<Account> accounts) =>
+        accounts.Select(a => new AccountResponse(
+            a.Id, a.Name, a.Type, a.OpeningBalance, a.OpeningDate, a.IsActive, a.OpeningBalance));
+
+    private Task<AccountResponse> GetResponseAsync(int id, CancellationToken cancellationToken) =>
+        ToResponses(db.Accounts.Where(a => a.Id == id)).SingleAsync(cancellationToken);
+
+    // 두 창에서 동시에 같은 이름을 저장하면 고유 인덱스가 막는다 → false (CategoryService.TrySaveAsync 설명 참고)
+    private async Task<bool> TrySaveAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return false;
+        }
+    }
+
+    private static void Apply(Account account, SaveAccountRequest request, DateTime now)
+    {
+        account.Name = request.Name.Trim();
+        account.Type = request.Type!.Value;
+        account.OpeningBalance = request.OpeningBalance!.Value;
+        account.OpeningDate = request.OpeningDate!.Value;
+        // ?? : 요청에 값이 없으면(null) 지금 값을 그대로 둔다
+        account.IsActive = request.IsActive ?? account.IsActive;
+        account.UpdatedAt = now;
+    }
+
+    // [Required] 같은 표시로 검사할 수 없는 규칙. 문제가 없으면 null
+    private async Task<(string Field, string Message)?> ValidateAsync(SaveAccountRequest request, int? exceptId, CancellationToken cancellationToken)
+    {
+        var name = request.Name.Trim();
+        if (name == "") return (nameof(request.Name), "계좌 이름을 입력하세요.");
+
+        // 마이너스 통장이 있어서 음수도 받는다. Math.Abs: 부호를 뗀 크기로 범위를 확인한다
+        var opening = request.OpeningBalance!.Value;
+        if (Math.Abs(opening) > TransactionService.MaxAmount) return (nameof(request.OpeningBalance), "금액이 너무 큽니다.");
+        if (opening != decimal.Round(opening, 2))
+            return (nameof(request.OpeningBalance), "금액은 소수 둘째 자리까지 입력할 수 있습니다.");
+
+        if (request.OpeningDate!.Value > KoreaTime.Today(time))
+            return (nameof(request.OpeningDate), "기준일은 오늘까지 선택할 수 있습니다.");
+
+        // 거래를 입력할 때 이름으로 고르므로 내 계좌끼리는 이름이 겹치지 않게 한다 (DB 고유 인덱스도 막는다)
+        if (await db.Accounts.AnyAsync(a => a.Name == name && a.Id != exceptId, cancellationToken))
+            return (nameof(request.Name), DuplicateNameMessage);
+        return null;
+    }
+}

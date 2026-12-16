@@ -256,6 +256,24 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task Accounts_OtherUserCannotSeeChangeOrDelete()
+    {
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        var body = new { name = "통장", type = "Bank", openingBalance = 100000, openingDate = "2026-01-01" };
+        var created = await clientA.PostAsJsonAsync("/api/accounts", body);
+        var accountA = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+
+        Assert.Equal(0, (await clientB.GetFromJsonAsync<JsonElement>("/api/accounts")).GetArrayLength());
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PutAsJsonAsync($"/api/accounts/{accountA}", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/accounts/{accountA}")).StatusCode);
+        // 이름 중복 검사는 내 계좌끼리만: B도 같은 이름을 쓸 수 있다
+        Assert.Equal(HttpStatusCode.Created, (await clientB.PostAsJsonAsync("/api/accounts", body)).StatusCode);
+
+        Assert.Equal(1, (await clientA.GetFromJsonAsync<JsonElement>("/api/accounts")).GetArrayLength());
+    }
+
+    [Fact]
     public async Task Savings_OtherUserCannotSeeChangeOrRecordIntoSaving()
     {
         var clientA = await RegisterAndLoginAsync();
