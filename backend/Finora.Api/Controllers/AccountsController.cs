@@ -13,6 +13,10 @@ public class AccountsController(AccountService accounts) : ControllerBase
     [HttpGet]
     public Task<List<AccountResponse>> GetAll(CancellationToken cancellationToken) => accounts.GetAllAsync(cancellationToken);
 
+    // GET /api/accounts/summary — 총자산 (계좌 합계 + 저금 합계)
+    [HttpGet("summary")]
+    public Task<AssetSummaryResponse> GetSummary(CancellationToken cancellationToken) => accounts.GetSummaryAsync(cancellationToken);
+
     // POST /api/accounts — 등록. 201 + 만든 계좌
     [HttpPost]
     public async Task<ActionResult<AccountResponse>> Create([FromBody] SaveAccountRequest request, CancellationToken cancellationToken)

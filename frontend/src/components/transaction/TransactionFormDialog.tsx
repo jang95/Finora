@@ -40,7 +40,7 @@ const TYPE_OPTIONS: { value: TransactionType; label: string }[] = [
 ]
 
 // 계좌 기능이 꺼져 있으면 이체 버튼을 숨긴다. 이체 코드는 Phase 8에서 다시 쓰려고 남겨 둔다. (결정 D16)
-const VISIBLE_TYPE_OPTIONS = FEATURES.accounts ? TYPE_OPTIONS : TYPE_OPTIONS.filter((o) => o.value !== 'Transfer')
+const VISIBLE_TYPE_OPTIONS = FEATURES.accountLinks ? TYPE_OPTIONS : TYPE_OPTIONS.filter((o) => o.value !== 'Transfer')
 
 interface TransactionFormDialogProps {
   // 열림/닫힘은 부모(페이지)가 state로 가진다. 닫기 버튼·바깥 클릭·Esc를 누르면 onOpenChange(false)가 호출된다.
@@ -68,7 +68,7 @@ function TransactionFormDialog({ open, onOpenChange, ...formProps }: Transaction
         <DialogHeader>
           <DialogTitle>{isEdit ? '거래 수정' : '거래 등록'}</DialogTitle>
           <DialogDescription>
-            {FEATURES.accounts ? '수입·지출 또는 내 계좌 간 이체 내역을 입력하세요.' : '수입·지출 내역을 입력하세요.'}
+            {FEATURES.accountLinks ? '수입·지출 또는 내 계좌 간 이체 내역을 입력하세요.' : '수입·지출 내역을 입력하세요.'}
           </DialogDescription>
         </DialogHeader>
         {/* DialogContent는 닫히면 화면에서 사라진다(unmount). 그래서 폼 state를 아래 컴포넌트에 두면
@@ -148,7 +148,7 @@ function TransactionForm({
         date,
         type,
         // 계좌 기능이 꺼져 있으면 계좌를 보내지 않는다 (선택 항목, 결정 D16)
-        accountId: FEATURES.accounts ? Number(accountId) : undefined,
+        accountId: FEATURES.accountLinks ? Number(accountId) : undefined,
         // 이체면 받는 계좌만, 수입/지출이면 카테고리만 보낸다. 화면에 안 보이는 칸의 값이 섞여 저장되지 않게 한다.
         toAccountId: isTransfer ? Number(toAccountId) : undefined,
         categoryId: isTransfer ? undefined : Number(categoryId),
@@ -254,7 +254,7 @@ function TransactionForm({
       )}
 
       {/* 계좌 선택은 계좌 기능이 켜졌을 때만 (결정 D16) */}
-      {FEATURES.accounts && (
+      {FEATURES.accountLinks && (
         <div className="flex flex-col gap-2">
           {/* 이체면 "보내는 계좌", 아니면 "계좌" */}
           <Label htmlFor="account">{isTransfer ? '보내는 계좌' : '계좌'}</Label>

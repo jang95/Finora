@@ -17,6 +17,23 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
     public Task<List<AccountResponse>> GetAllAsync(CancellationToken cancellationToken) =>
         ToResponses(db.Accounts.OrderByDescending(a => a.IsActive).ThenBy(a => a.Id)).ToListAsync(cancellationToken);
 
+    // 총자산 = 계좌 합계 + 저금 합계 (결정 D30). 화면에서 더하지 않고 여기서 decimal로 계산한다 (결정 D4)
+    public async Task<AssetSummaryResponse> GetSummaryAsync(CancellationToken cancellationToken)
+    {
+        // SumAsync: SQL의 SUM. 계좌가 하나도 없으면 0.
+        // ToResponses(...)로 응답 객체를 만든 뒤에는 EF Core가 SUM을 SQL로 바꾸지 못해서(실행 오류) 엔티티의 컬럼을 바로 더한다.
+        // 거래를 연결하면 ToResponses의 잔액 식과 함께 바꾼다
+        var accountTotal = await db.Accounts.SumAsync(a => a.OpeningBalance, cancellationToken);
+
+        // SavingService.GetSummaryAsync의 totalBalance와 같은 식 (출금만 빼고 나머지 기록은 더한다)
+        var today = KoreaTime.Today(time);
+        var savingTotal = await db.SavingEntries
+            .Where(e => e.Date <= today)
+            .SumAsync(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount, cancellationToken);
+
+        return new AssetSummaryResponse(accountTotal, savingTotal, accountTotal + savingTotal);
+    }
+
     public async Task<ServiceResult<AccountResponse>> CreateAsync(SaveAccountRequest request, CancellationToken cancellationToken)
     {
         if (await ValidateAsync(request, exceptId: null, cancellationToken) is { } error)

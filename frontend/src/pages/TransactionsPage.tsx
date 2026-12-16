@@ -10,7 +10,7 @@ import MonthlyBalanceTable from '@/components/transaction/MonthlyBalanceTable'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FEATURES } from '@/config/features'
-import { getAccounts } from '@/services/assetService'
+import { accountsQueryKey, getAccounts } from '@/services/assetService'
 import { categoriesQueryKey, getCategories } from '@/services/categoryService'
 import {
   addTransaction,
@@ -56,8 +56,8 @@ function TransactionsPage() {
   })
   // 입력 창의 카테고리 목록. 설정 화면과 같은 이름표라 캐시를 함께 쓴다 (설정에서 바꾸면 여기도 바뀐다)
   const { data: categories = [] } = useQuery({ queryKey: categoriesQueryKey, queryFn: getCategories })
-  // 계좌 목록은 계좌 기능이 켜졌을 때만 (결정 D16)
-  const { data: accounts = [] } = useQuery({ queryKey: ['accounts'], queryFn: getAccounts, enabled: FEATURES.accounts })
+  // 계좌 목록은 거래에 계좌 연결 기능이 켜졌을 때만 (결정 D16)
+  const { data: accounts = [] } = useQuery({ queryKey: accountsQueryKey, queryFn: getAccounts, enabled: FEATURES.accountLinks })
   const queryClient = useQueryClient()
 
   const ledger = monthlyQuery.data

@@ -1,15 +1,32 @@
-// 계좌(자산). 계획서 8장 Accounts 테이블 중 지금 화면에 필요한 것만.
-export type AccountType = 'Cash' | 'Bank' | 'Deposit' | 'Savings' | 'Other'
+// 계좌(자산). Backend의 AccountDtos와 모양을 맞춘다 (결정 D30)
+// 예금·적금은 여기에 없다. 저금(types/saving.ts)에서 관리한다 (같은 돈을 두 번 적지 않게)
+export type AccountType = 'Bank' | 'Cash' | 'Other'
+
+// 계좌 종류 → 화면 표시 이름.
+// Record<키 타입, 값 타입>: 키가 정해진 객체 타입. AccountType을 모두 적지 않으면 에러가 나서 빠뜨릴 수 없다.
+export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
+  Bank: '은행',
+  Cash: '현금',
+  Other: '기타',
+}
 
 export interface Account {
   id: number
   name: string
   type: AccountType
-  balance: number // 현재 잔액
+  openingBalance: number // 기준 금액: 기준일이 시작될 때 있던 돈. 마이너스 통장이면 음수
+  openingDate: string // 기준일 'YYYY-MM-DD'
+  isActive: boolean // false면 더 이상 쓰지 않는 계좌
+  balance: number // 현재 잔액 (Backend가 계산한 값)
 }
 
-// 자산 화면 응답. 합계는 Backend가 decimal로 계산해서 내려준다 (결정 D4)
+// 등록·수정할 때 보내는 값.
+// Omit<Account, ...>: Account에서 서버가 정하는 값(id, balance)만 뺀 타입
+export type AccountInput = Omit<Account, 'id' | 'balance'>
+
+// 자산 화면의 합계. Backend가 decimal로 계산해서 내려준다 (결정 D4)
 export interface AssetSummary {
-  totalBalance: number
-  accounts: Account[]
+  accountTotal: number
+  savingTotal: number
+  totalAssets: number // 계좌 합계 + 저금 합계
 }

@@ -267,6 +267,7 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
         Assert.Equal(0, (await clientB.GetFromJsonAsync<JsonElement>("/api/accounts")).GetArrayLength());
         Assert.Equal(HttpStatusCode.NotFound, (await clientB.PutAsJsonAsync($"/api/accounts/{accountA}", body)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/accounts/{accountA}")).StatusCode);
+        Assert.Equal(0m, (await clientB.GetFromJsonAsync<JsonElement>("/api/accounts/summary")).GetProperty("totalAssets").GetDecimal());
         // 이름 중복 검사는 내 계좌끼리만: B도 같은 이름을 쓸 수 있다
         Assert.Equal(HttpStatusCode.Created, (await clientB.PostAsJsonAsync("/api/accounts", body)).StatusCode);
 
