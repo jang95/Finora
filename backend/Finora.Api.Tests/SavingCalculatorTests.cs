@@ -239,6 +239,33 @@ public class SavingCalculatorTests
     [Fact]
     public void BalanceHistory_WithoutEntries_IsEmpty() => Assert.Empty(SavingCalculator.BalanceHistory([]));
 
+    [Fact]
+    public void WeeklyPlan_FillsPaidPrincipalFromFirstWeek()
+    {
+        // 첫 주 1,000원, 26주. 오늘은 5주차의 첫날(28일 뒤). 넣은 원금 6,500 = 1~3주차(6,000)를 채우고 4주차(합계 10,000)는 모자람
+        var plan = SavingCalculator.WeeklyPlan(Jan1, Jan1.AddDays(182), 1_000m, paidPrincipal: 6_500m, today: Jan1.AddDays(28));
+
+        Assert.Equal(26, plan.Count);
+        Assert.Equal(new SavingWeek(1, Jan1, 1_000m, 1_000m, SavingWeekStatus.Paid), plan[0]);
+        Assert.Equal(SavingWeekStatus.Paid, plan[2].Status);
+        Assert.Equal(new SavingWeek(4, new DateOnly(2026, 1, 22), 4_000m, 10_000m, SavingWeekStatus.Missed), plan[3]);
+        Assert.Equal(SavingWeekStatus.Current, plan[4].Status);
+        Assert.Equal(SavingWeekStatus.Upcoming, plan[5].Status);
+        Assert.Equal(351_000m, plan[^1].Total); // [^1]: 뒤에서 첫 번째
+    }
+
+    [Theory]
+    // 1주차는 1/1~1/7. 마지막 날까지는 이번 주, 8일째부터 밀림. 가입 전이면 예정
+    [InlineData("2026-01-07", SavingWeekStatus.Current)]
+    [InlineData("2026-01-08", SavingWeekStatus.Missed)]
+    [InlineData("2025-12-31", SavingWeekStatus.Upcoming)]
+    public void WeeklyPlan_UnpaidWeekStatus_DependsOnToday(string today, SavingWeekStatus expected)
+    {
+        var plan = SavingCalculator.WeeklyPlan(Jan1, Jan1.AddDays(182), 1_000m, paidPrincipal: 0m, DateOnly.Parse(today));
+
+        Assert.Equal(expected, plan[0].Status);
+    }
+
     private static Saving NewSaving(
         SavingKind kind, DateOnly? maturity = null, decimal? rate = null, DateOnly? start = null,
         InterestMethod method = InterestMethod.Simple, SavingPaymentType? paymentType = null, decimal? planned = null) =>

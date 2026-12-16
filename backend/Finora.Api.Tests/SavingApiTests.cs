@@ -27,7 +27,9 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
 
     private record PointDto(string Date, decimal Balance);
 
-    private record DetailDto(SavingDto Saving, List<EntryDto> Entries, List<PointDto> BalanceHistory);
+    private record WeekDto(int Week, string Date, decimal Amount, decimal Total, string Status);
+
+    private record DetailDto(SavingDto Saving, List<EntryDto> Entries, List<PointDto> BalanceHistory, List<WeekDto>? WeeklyPlan = null);
 
     // 종류별 최소 입력 (가짜 데이터)
     private static object Free(decimal? openingAmount = null) =>
@@ -503,6 +505,35 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
 
     private static async Task<DetailDto> DetailAsync(HttpClient client, int id) =>
         (await client.GetFromJsonAsync<DetailDto>($"/api/savings/{id}"))!;
+
+    // ---- 26주 계획표 ----
+
+    [Fact]
+    public async Task Detail_WeeklyPlan_OnlyForActiveWeeklySaving()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+
+        // 다른 종류(정액)는 계획표가 없다
+        var fixedSaving = await CreateSavingAsync(client, Installment());
+        Assert.Null((await DetailAsync(client, fixedSaving.Id)).WeeklyPlan);
+
+        // 26주형: 기존 금액 3만 원 = 1주차(1만) + 2주차(2만)까지 채움
+        var weekly = await CreateSavingAsync(client, new
+        {
+            name = "테스트 26주", kind = "Installment", startDate = "2026-01-01", maturityDate = "2026-07-02",
+            interestRate = 4, paymentType = "WeeklyIncreasing", plannedAmount = 10000, openingAmount = 30000,
+        });
+        var plan = (await DetailAsync(client, weekly.Id)).WeeklyPlan;
+        Assert.NotNull(plan);
+        Assert.Equal(26, plan.Count);
+        Assert.Equal(new WeekDto(2, "2026-01-08", 20000m, 30000m, "Paid"), plan[1]);
+        Assert.NotEqual("Paid", plan[2].Status);
+
+        // 중도해지하면(완료) 계획표를 보내지 않는다
+        var closed = await client.PostAsJsonAsync($"/api/savings/{weekly.Id}/close", new { type = "Cancel", date = "2026-02-01" });
+        closed.EnsureSuccessStatusCode();
+        Assert.Null((await DetailAsync(client, weekly.Id)).WeeklyPlan);
+    }
 
     // ---- 기존 금액 추정 ----
 

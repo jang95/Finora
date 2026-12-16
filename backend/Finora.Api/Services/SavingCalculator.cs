@@ -113,6 +113,25 @@ public static class SavingCalculator
         return points;
     }
 
+    // 26주형 적금의 주차별 계획표 (저금 상세). 가입일이 1주차이고 7일마다 첫 주 금액만큼 늘어난다.
+    // 입금 기록에는 "몇 주차"라는 정보가 없다 → 넣은 원금(기존 금액 포함)을 1주차부터 차례로 채워서,
+    // 그 주까지의 합계를 채웠으면 납입으로 본다. 그래서 중간에 한 주를 빼먹으면 가장 뒤의 주가 밀린 것으로 나온다.
+    public static List<SavingWeek> WeeklyPlan(DateOnly start, DateOnly maturity, decimal firstWeek, decimal paidPrincipal, DateOnly today) =>
+        Enumerable.Range(1, WeeklyCount(start, maturity))
+            .Select(week =>
+            {
+                var date = start.AddDays(7 * (week - 1));
+                var total = WeeklySum(firstWeek, week);
+                // 조건 ? 값 : 다음 조건 … 을 이어 쓰면 위에서부터 처음 맞는 값이 된다 (if / else if와 같다)
+                var status =
+                    paidPrincipal >= total ? SavingWeekStatus.Paid
+                    : today < date ? SavingWeekStatus.Upcoming
+                    : today < date.AddDays(7) ? SavingWeekStatus.Current
+                    : SavingWeekStatus.Missed;
+                return new SavingWeek(week, date, firstWeek * week, total, status);
+            })
+            .ToList();
+
     // ---- 내부 계산 ----
 
     // from부터 end까지 "돈을 넣을 수 있는 달" 수 = 꽉 찬 달 수 + 꽉 차지 않은 마지막 달(있으면 1). 최소 1.

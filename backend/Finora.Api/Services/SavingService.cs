@@ -50,7 +50,16 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             .ToListAsync(cancellationToken);
         // 이미 불러온 기록으로 계산한다 (DB에 다시 묻지 않는다)
         var history = SavingCalculator.BalanceHistory(entries.Select(e => (e.Date, e.Type, e.Amount)));
-        return ServiceResult<SavingDetailResponse>.Ok(new SavingDetailResponse(saving, entries, history));
+        // 계획표는 진행 중일 때만. 만기 수령·해지로 돈을 꺼내면 넣은 원금이 0이 되어 모두 "밀림"으로 나온다.
+        // is { … }: 속성 패턴. 여러 조건을 한 번에 확인하고, null이 아닌 값은 변수(maturity, firstWeek)로 꺼내 쓴다
+        var weeklyPlan = saving is
+        {
+            Status: SavingStatus.Active, PaymentType: SavingPaymentType.WeeklyIncreasing,
+            MaturityDate: { } maturity, PlannedAmount: { } firstWeek,
+        }
+            ? SavingCalculator.WeeklyPlan(saving.StartDate, maturity, firstWeek, saving.Calculation.PaidPrincipal, KoreaTime.Today(time))
+            : null;
+        return ServiceResult<SavingDetailResponse>.Ok(new SavingDetailResponse(saving, entries, history, weeklyPlan));
     }
 
     public async Task<ServiceResult<SavingResponse>> CreateAsync(SaveSavingRequest request, CancellationToken cancellationToken)

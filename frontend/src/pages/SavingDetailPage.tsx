@@ -36,6 +36,7 @@ import PeriodTimeline from '@/components/saving/PeriodTimeline'
 import ProgressRing from '@/components/saving/ProgressRing'
 import SavingEntryFormDialog from '@/components/saving/SavingEntryFormDialog'
 import SavingFormDialog from '@/components/saving/SavingFormDialog'
+import WeeklyPlanCard from '@/components/saving/WeeklyPlanCard'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { TONE_CLASSES, type Tone } from '@/lib/tones'
@@ -187,7 +188,7 @@ function SavingDetailPage() {
     return <p className="text-muted-foreground">불러오는 중...</p>
   }
 
-  const { saving, entries, balanceHistory } = detailQuery.data
+  const { saving, entries, balanceHistory, weeklyPlan } = detailQuery.data
   const isActive = saving.status === 'Active'
   const isFree = saving.kind === 'Free'
   // 기존 금액(Opening) 기록. 저금 수정 폼의 "지금까지 넣은 금액" 칸을 채운다
@@ -279,6 +280,9 @@ function SavingDetailPage() {
           )}
 
           <SavingStats saving={saving} showPlan={showPlan} showDates={!showTimeline} />
+
+          {/* 26주형 적금이 아니면 Backend가 weeklyPlan을 보내지 않는다 */}
+          {weeklyPlan && <WeeklyPlanCard weeks={weeklyPlan} />}
 
           {/* 기록이 하나도 없으면 그릴 것이 없다 */}
           {balanceHistory.length > 0 && (

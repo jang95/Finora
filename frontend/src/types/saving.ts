@@ -115,6 +115,18 @@ export interface SavingDetail {
   saving: Saving
   entries: SavingEntry[]
   balanceHistory: SavingBalancePoint[]
+  weeklyPlan?: SavingWeek[] // 진행 중인 26주형 적금만
+}
+
+// 26주 계획표의 한 주. 상태: 납입함 / 밀림 / 이번 주 / 예정 (Backend가 넣은 원금을 1주차부터 채워서 정한다)
+export type SavingWeekStatus = 'Paid' | 'Missed' | 'Current' | 'Upcoming'
+
+export interface SavingWeek {
+  week: number
+  date: string
+  amount: number // 그 주에 넣을 금액
+  total: number // 그 주까지의 합계
+  status: SavingWeekStatus
 }
 
 // 누적 그래프의 점 하나: 그날 기록을 모두 반영한 뒤의 금액 (오래된 날짜부터, 기록이 있는 날만)
