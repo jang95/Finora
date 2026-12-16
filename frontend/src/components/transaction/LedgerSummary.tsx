@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Scale, type LucideIcon } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, PiggyBank, Scale, type LucideIcon } from 'lucide-react'
 import MoneyText from '@/components/common/MoneyText'
 import { Card } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
@@ -8,24 +8,51 @@ interface LedgerSummaryProps {
   income: number
   expense: number
   balance: number
+  // 저금 줄. 가계부 화면만 넘긴다 (통계의 기간 요약 위젯은 생략 → 줄이 나오지 않는다)
+  saving?: { label: string; netSaved: number; balanceAfterSaving: number }
 }
 
 // 기간 요약: 수입 / 지출 / 합계 세 칸. 가계부 월 화면과 월별(연간) 화면에서 같이 쓴다.
 // 합계 계산은 하지 않는다. service(나중엔 Backend)가 준 값을 그대로 보여준다 (결정 D4)
 // 아이콘 배지는 대시보드 StatCard·거래 줄(TransactionRow)과 같은 모양이라 화면끼리 같은 언어로 읽힌다
-function LedgerSummary({ income, expense, balance }: LedgerSummaryProps) {
+function LedgerSummary({ income, expense, balance, saving }: LedgerSummaryProps) {
+  // 저금을 안 쓰는 사람이나 저금이 없는 달에는 남은 돈이 합계와 같으므로 줄을 숨긴다
+  const showSaving = saving !== undefined && saving.netSaved !== 0
+
   return (
-    // grid-cols-3 + divide-x: 세 칸을 나란히 두고 칸 사이에만 세로선
-    <Card className="grid grid-cols-3 gap-0 divide-x py-0">
-      <SummaryCell label="수입" icon={ArrowDownLeft} badgeClassName="bg-income/10 text-income">
-        <MoneyText amount={income} tone="income" />
-      </SummaryCell>
-      <SummaryCell label="지출" icon={ArrowUpRight} badgeClassName="bg-expense/10 text-expense">
-        <MoneyText amount={expense} tone="expense" />
-      </SummaryCell>
-      <SummaryCell label="합계" icon={Scale} badgeClassName="bg-primary/10 text-primary">
-        <MoneyText amount={balance} signed />
-      </SummaryCell>
+    <Card className="gap-0 py-0">
+      {/* grid-cols-3 + divide-x: 세 칸을 나란히 두고 칸 사이에만 세로선 */}
+      <div className="grid grid-cols-3 divide-x">
+        <SummaryCell label="수입" icon={ArrowDownLeft} badgeClassName="bg-income/10 text-income">
+          <MoneyText amount={income} tone="income" />
+        </SummaryCell>
+        <SummaryCell label="지출" icon={ArrowUpRight} badgeClassName="bg-expense/10 text-expense">
+          <MoneyText amount={expense} tone="expense" />
+        </SummaryCell>
+        <SummaryCell label="합계" icon={Scale} badgeClassName="bg-primary/10 text-primary">
+          <MoneyText amount={balance} signed />
+        </SummaryCell>
+      </div>
+      {showSaving && (
+        // 합계 아래 보조 줄: 저금은 지출이 아니라서(결정 D24) 위 세 칸에 넣지 않고 따로 보여준다
+        <dl className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5 border-t px-4 py-3 text-sm">
+          <div className="flex w-full items-center justify-between gap-2 sm:w-auto">
+            <dt className="flex items-center gap-1.5 text-muted-foreground">
+              <PiggyBank aria-hidden="true" className="size-4 text-primary" />
+              {saving.label}
+            </dt>
+            <dd className="font-semibold">
+              <MoneyText amount={saving.netSaved} signed />
+            </dd>
+          </div>
+          <div className="flex w-full items-center justify-between gap-2 sm:w-auto">
+            <dt className="text-muted-foreground">저금 후 남은 돈</dt>
+            <dd className="font-semibold">
+              <MoneyText amount={saving.balanceAfterSaving} signed />
+            </dd>
+          </div>
+        </dl>
+      )}
     </Card>
   )
 }

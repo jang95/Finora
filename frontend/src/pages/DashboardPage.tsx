@@ -4,6 +4,7 @@ import { ArrowDownLeft, ArrowUpRight, Wallet, type LucideIcon } from 'lucide-rea
 import { Link } from 'react-router'
 import MoneyText from '@/components/common/MoneyText'
 import PeriodPicker from '@/components/common/PeriodPicker'
+import SavingsSummaryCard from '@/components/saving/SavingsSummaryCard'
 import TransactionRow from '@/components/transaction/TransactionRow'
 import CategoryDonutWidget from '@/components/statistics/CategoryDonutWidget'
 import MonthlyTotalsWidget from '@/components/statistics/MonthlyTotalsWidget'
@@ -102,6 +103,8 @@ function DashboardPage() {
         <StatCard label="수입" icon={ArrowDownLeft} tone="income" amount={summary.income} />
         <StatCard label="지출" icon={ArrowUpRight} tone="expense" amount={summary.expense} />
       </div>
+
+      <SavingsSummaryCard period={period} />
 
       <div className="grid min-w-0 gap-4 lg:grid-cols-2">
         <CategoryDonutWidget period={period} />

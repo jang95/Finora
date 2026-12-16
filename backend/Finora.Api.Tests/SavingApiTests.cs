@@ -463,6 +463,35 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
     }
 
     [Fact]
+    public async Task Ledger_ShowsNetSavedAndBalanceAfterSaving()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var saving = await CreateSavingAsync(client, new { name = "여행 자금", kind = "Free", startDate = "2026-03-01", openingAmount = 200000 });
+        await AddEntryAsync(client, saving.Id, new { date = "2026-03-01", type = "Deposit", amount = 50000 }, HttpStatusCode.Created);
+        await AddEntryAsync(client, saving.Id, new { date = "2026-03-31", type = "Withdrawal", amount = 20000 }, HttpStatusCode.Created);
+        // 이자는 가계부 수입으로도 기록된다 → 합계 +1,000, 저금 +1,000이라 남은 돈은 그대로
+        await AddEntryAsync(client, saving.Id, new { date = "2026-03-31", type = "Interest", amount = 1000, recordAsIncome = true }, HttpStatusCode.Created);
+        await AddEntryAsync(client, saving.Id, new { date = "2026-04-01", type = "Deposit", amount = 7000 }, HttpStatusCode.Created);
+
+        // 3월: 합계 1,000, 저금 50,000 − 20,000 + 1,000 = 31,000 → 남은 돈 −30,000 (기존 금액 20만 원은 빠진다)
+        var march = await client.GetFromJsonAsync<JsonElement>("/api/transactions/monthly?year=2026&month=3");
+        Assert.Equal(31000m, march.GetProperty("netSaved").GetDecimal());
+        Assert.Equal(-30000m, march.GetProperty("balanceAfterSaving").GetDecimal());
+        var summary = (await client.GetFromJsonAsync<SummaryDto>("/api/savings/summary?from=2026-03-01&to=2026-03-31"))!;
+        Assert.Equal(summary.NetSaved, march.GetProperty("netSaved").GetDecimal());
+
+        // 한 해: 4월 입금까지
+        var year = await client.GetFromJsonAsync<JsonElement>("/api/transactions/yearly?year=2026");
+        Assert.Equal(38000m, year.GetProperty("netSaved").GetDecimal());
+        Assert.Equal(-37000m, year.GetProperty("balanceAfterSaving").GetDecimal());
+
+        // 다른 사용자의 가계부에는 내 저금이 섞이지 않는다
+        var other = await _server.RegisterAndLoginAsync();
+        var othersMarch = await other.GetFromJsonAsync<JsonElement>("/api/transactions/monthly?year=2026&month=3");
+        Assert.Equal(0m, othersMarch.GetProperty("netSaved").GetDecimal());
+    }
+
+    [Fact]
     public async Task Summary_WarnsWhenBankTotalExceedsProtectionLimit()
     {
         var client = await _server.RegisterAndLoginAsync();

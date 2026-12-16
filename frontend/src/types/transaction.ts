@@ -37,6 +37,8 @@ export interface MonthlyLedger {
   income: number
   expense: number
   balance: number // 수입 - 지출 (음수면 지출이 더 많음)
+  netSaved: number // 이 기간의 저금 = 입금 + 이자 − 출금 (기존 금액 제외)
+  balanceAfterSaving: number // 저금 후 남은 돈 = balance − netSaved
   days: DailyTransactions[]
 }
 
@@ -46,6 +48,8 @@ export interface YearlyLedger {
   income: number
   expense: number
   balance: number
+  netSaved: number // 이 기간의 저금 = 입금 + 이자 − 출금 (기존 금액 제외)
+  balanceAfterSaving: number // 저금 후 남은 돈 = balance − netSaved
   months: MonthlyBalance[] // 1월 ~ 12월, 12개
 }
 

@@ -172,7 +172,12 @@ function TransactionsPage() {
               <p className="text-muted-foreground">불러오는 중...</p>
             ) : (
               <>
-                <LedgerSummary income={yearly.income} expense={yearly.expense} balance={yearly.balance} />
+                <LedgerSummary
+                  income={yearly.income}
+                  expense={yearly.expense}
+                  balance={yearly.balance}
+                  saving={{ label: `${year}년 저금`, netSaved: yearly.netSaved, balanceAfterSaving: yearly.balanceAfterSaving }}
+                />
                 <MonthlyBalanceTable
                   months={yearly.months}
                   onSelectMonth={openMonth}
@@ -185,7 +190,12 @@ function TransactionsPage() {
           <p className="text-muted-foreground">불러오는 중...</p>
         ) : (
           <>
-            <LedgerSummary income={ledger.income} expense={ledger.expense} balance={ledger.balance} />
+            <LedgerSummary
+              income={ledger.income}
+              expense={ledger.expense}
+              balance={ledger.balance}
+              saving={{ label: `${month}월 저금`, netSaved: ledger.netSaved, balanceAfterSaving: ledger.balanceAfterSaving }}
+            />
 
             <TabsContent value="list">
               <DailyTransactionList days={ledger.days} onSelect={openEditForm} />
