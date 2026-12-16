@@ -35,8 +35,11 @@ public record SavingEntryResponse(
     int? CategoryId,
     string? CategoryName);
 
-// GET /api/savings/{id} — 저금 + 기록 목록(최신 날짜순)
-public record SavingDetailResponse(SavingResponse Saving, List<SavingEntryResponse> Entries);
+// 누적 그래프의 점 하나: 그날 기록을 모두 반영한 뒤의 금액
+public record SavingBalancePoint(DateOnly Date, decimal Balance);
+
+// GET /api/savings/{id} — 저금 + 기록 목록(최신 날짜순) + 날짜별 누적 금액(오래된 날짜순, 기록이 있는 날만)
+public record SavingDetailResponse(SavingResponse Saving, List<SavingEntryResponse> Entries, List<SavingBalancePoint> BalanceHistory);
 
 // GET /api/savings/summary?from&to — 기간별 저금 합계 (가계부 요약·대시보드 저금 카드, 결정 D24)
 // - Deposited / Withdrawn / Interest: 기간 안의 입금·출금·이자 합계. 기존 금액(Opening)은 뺀다 (지난 기간에 모은 돈)

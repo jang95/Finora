@@ -25,7 +25,9 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
 
     private record EntryDto(int Id, string Date, string Type, decimal Amount, string? Memo, int? TransactionId, int? CategoryId, string? CategoryName);
 
-    private record DetailDto(SavingDto Saving, List<EntryDto> Entries);
+    private record PointDto(string Date, decimal Balance);
+
+    private record DetailDto(SavingDto Saving, List<EntryDto> Entries, List<PointDto> BalanceHistory);
 
     // 종류별 최소 입력 (가짜 데이터)
     private static object Free(decimal? openingAmount = null) =>
@@ -73,6 +75,8 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
         var opening = Assert.Single(detail.Entries);
         Assert.Equal("Opening", opening.Type);
         Assert.Equal("2026-01-10", opening.Date);
+        // 누적 그래프 점도 함께 온다
+        Assert.Equal(new PointDto("2026-01-10", 1500000m), Assert.Single(detail.BalanceHistory));
     }
 
     [Fact]

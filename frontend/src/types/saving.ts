@@ -114,6 +114,13 @@ export interface SavingEntry {
 export interface SavingDetail {
   saving: Saving
   entries: SavingEntry[]
+  balanceHistory: SavingBalancePoint[]
+}
+
+// 누적 그래프의 점 하나: 그날 기록을 모두 반영한 뒤의 금액 (오래된 날짜부터, 기록이 있는 날만)
+export interface SavingBalancePoint {
+  date: string
+  balance: number
 }
 
 // 기록 추가·수정 요청 (SaveSavingEntryRequest). 기존 금액(Opening)은 여기로 보내지 않는다 (저금 등록·수정의 openingAmount로)

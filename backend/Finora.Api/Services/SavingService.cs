@@ -48,7 +48,9 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
                 .OrderByDescending(e => e.Date)
                 .ThenByDescending(e => e.Id))
             .ToListAsync(cancellationToken);
-        return ServiceResult<SavingDetailResponse>.Ok(new SavingDetailResponse(saving, entries));
+        // 이미 불러온 기록으로 계산한다 (DB에 다시 묻지 않는다)
+        var history = SavingCalculator.BalanceHistory(entries.Select(e => (e.Date, e.Type, e.Amount)));
+        return ServiceResult<SavingDetailResponse>.Ok(new SavingDetailResponse(saving, entries, history));
     }
 
     public async Task<ServiceResult<SavingResponse>> CreateAsync(SaveSavingRequest request, CancellationToken cancellationToken)

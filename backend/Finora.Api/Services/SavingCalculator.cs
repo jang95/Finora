@@ -1,4 +1,5 @@
 using Finora.Api.Data.Entities;
+using Finora.Api.DTOs;
 
 namespace Finora.Api.Services;
 
@@ -95,6 +96,21 @@ public static class SavingCalculator
         var months = (to.Year - from.Year) * 12 + to.Month - from.Month;
         if (from.AddMonths(months) > to) months--;
         return months;
+    }
+
+    // 날짜별 누적 금액 (저금 상세의 누적 그래프). 오래된 날짜부터, 기록이 있는 날만. 마지막 점 = 현재 금액.
+    // 같은 날 기록이 여러 건이면 하루에 점 하나로 합친다 (만기 수령일은 이자와 출금이 같은 날이라 0원이 된다)
+    // (DateOnly Date, …)는 튜플: 클래스를 따로 만들지 않고 값 몇 개를 묶는 방법 (TypeScript의 { date, type, amount } 객체와 비슷)
+    public static List<SavingBalancePoint> BalanceHistory(IEnumerable<(DateOnly Date, SavingEntryType Type, decimal Amount)> entries)
+    {
+        var balance = 0m;
+        var points = new List<SavingBalancePoint>();
+        foreach (var day in entries.GroupBy(e => e.Date).OrderBy(g => g.Key))
+        {
+            balance += day.Sum(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount);
+            points.Add(new SavingBalancePoint(day.Key, balance));
+        }
+        return points;
     }
 
     // ---- 내부 계산 ----

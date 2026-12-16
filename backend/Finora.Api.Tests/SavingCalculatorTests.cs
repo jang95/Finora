@@ -1,4 +1,5 @@
 using Finora.Api.Data.Entities;
+using Finora.Api.DTOs;
 using Finora.Api.Services;
 
 namespace Finora.Api.Tests;
@@ -216,6 +217,27 @@ public class SavingCalculatorTests
         Assert.Equal(3_510_000m, SavingCalculator.PaidByCount(SavingPaymentType.WeeklyIncreasing, 10_000m, 26));
         Assert.Equal(0m, SavingCalculator.PaidByCount(SavingPaymentType.Fixed, 300_000m, 0));
     }
+
+    [Fact]
+    public void BalanceHistory_AccumulatesByDate_OldestFirst()
+    {
+        // 일부러 날짜 순서를 섞어 넣는다 (상세 API의 기록은 최신순이다)
+        var history = SavingCalculator.BalanceHistory(
+        [
+            (new DateOnly(2026, 3, 1), SavingEntryType.Withdrawal, 30_000m),
+            (new DateOnly(2026, 2, 1), SavingEntryType.Deposit, 50_000m),
+            (new DateOnly(2026, 2, 1), SavingEntryType.Interest, 1_000m),
+            (Jan1, SavingEntryType.Opening, 100_000m),
+        ]);
+
+        // 10만 → (같은 날 입금 5만 + 이자 1천) 15만 1천 → 출금 3만 → 12만 1천
+        Assert.Equal(
+            [new(Jan1, 100_000m), new(new DateOnly(2026, 2, 1), 151_000m), new(new DateOnly(2026, 3, 1), 121_000m)],
+            history);
+    }
+
+    [Fact]
+    public void BalanceHistory_WithoutEntries_IsEmpty() => Assert.Empty(SavingCalculator.BalanceHistory([]));
 
     private static Saving NewSaving(
         SavingKind kind, DateOnly? maturity = null, decimal? rate = null, DateOnly? start = null,

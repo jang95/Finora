@@ -31,6 +31,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import MoneyText from '@/components/common/MoneyText'
 import CloseSavingDialog from '@/components/saving/CloseSavingDialog'
 import { KIND_ICONS } from '@/components/saving/kindIcons'
+import BalanceHistoryCard from '@/components/saving/BalanceHistoryCard'
 import PeriodTimeline from '@/components/saving/PeriodTimeline'
 import ProgressRing from '@/components/saving/ProgressRing'
 import SavingEntryFormDialog from '@/components/saving/SavingEntryFormDialog'
@@ -186,7 +187,7 @@ function SavingDetailPage() {
     return <p className="text-muted-foreground">불러오는 중...</p>
   }
 
-  const { saving, entries } = detailQuery.data
+  const { saving, entries, balanceHistory } = detailQuery.data
   const isActive = saving.status === 'Active'
   const isFree = saving.kind === 'Free'
   // 기존 금액(Opening) 기록. 저금 수정 폼의 "지금까지 넣은 금액" 칸을 채운다
@@ -278,6 +279,15 @@ function SavingDetailPage() {
           )}
 
           <SavingStats saving={saving} showPlan={showPlan} showDates={!showTimeline} />
+
+          {/* 기록이 하나도 없으면 그릴 것이 없다 */}
+          {balanceHistory.length > 0 && (
+            <BalanceHistoryCard
+              history={balanceHistory}
+              extendToToday={isActive}
+              targetAmount={isActive ? saving.targetAmount : undefined}
+            />
+          )}
         </div>
 
         {/* lg:sticky lg:top-8: PC에서 화면을 내려도 기록 카드가 위에 붙어 따라온다 */}
