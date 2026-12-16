@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useNavigate, useRouteLoaderData } from 'react-router'
+import { LogOut, UserRound } from 'lucide-react'
+import SettingsCard from '@/components/settings/SettingsCard'
 import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { logout } from '@/services/authService'
 import type { Me } from '@/types/auth'
 
@@ -24,17 +25,18 @@ function AccountCard() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>계정</CardTitle>
-        <CardDescription>{me?.email}</CardDescription>
-        <CardAction>
-          <Button variant="outline" size="sm" onClick={handleLogout} disabled={submitting}>
-            로그아웃
-          </Button>
-        </CardAction>
-      </CardHeader>
-    </Card>
+    <SettingsCard
+      icon={UserRound}
+      tone="primary"
+      title="계정"
+      description={me?.email}
+      action={
+        <Button variant="outline" onClick={handleLogout} disabled={submitting}>
+          <LogOut />
+          로그아웃
+        </Button>
+      }
+    />
   )
 }
 

@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
+import { KeyRound } from 'lucide-react'
 import FieldError from '@/components/common/FieldError'
+import SettingsCard from '@/components/settings/SettingsCard'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ApiError } from '@/services/api'
@@ -51,12 +52,12 @@ function PasswordChangeCard() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>비밀번호 변경</CardTitle>
-        <CardDescription>현재 비밀번호를 확인한 뒤 새 비밀번호로 바꿉니다. 다른 기기의 로그인은 끊깁니다.</CardDescription>
-      </CardHeader>
-      <CardContent>
+    <SettingsCard
+      icon={KeyRound}
+      tone="yellow"
+      title="비밀번호 변경"
+      description="현재 비밀번호를 확인한 뒤 새 비밀번호로 바꿉니다. 다른 기기의 로그인은 끊깁니다."
+    >
         {/* max-w-sm: PC에서 입력칸이 화면 끝까지 길게 늘어나지 않게 폭을 제한한다 */}
         <form onSubmit={handleSubmit} className="flex max-w-sm flex-col gap-4">
           <div className="flex flex-col gap-2">
@@ -131,8 +132,7 @@ function PasswordChangeCard() {
             {submitting ? '변경 중...' : '비밀번호 변경'}
           </Button>
         </form>
-      </CardContent>
-    </Card>
+    </SettingsCard>
   )
 }
 

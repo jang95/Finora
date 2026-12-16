@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Monitor, Moon, Palette, Sun, type LucideIcon } from 'lucide-react'
+import SettingsCard from '@/components/settings/SettingsCard'
 
 // 화면 설정 카드 (결정 D29): 화면 모드와 포인트 색을 고른다.
 // 실제 적용(<html class="dark" data-accent="...">)은 index.html의 스크립트가 맡고, 이 카드는 선택만 받는다.
@@ -12,10 +13,10 @@ type Appearance = { mode: Mode; accent: Accent }
 
 const STORAGE_KEY = 'finora-appearance'
 
-const modes: { value: Mode; label: string }[] = [
-  { value: 'system', label: '시스템' },
-  { value: 'light', label: '라이트' },
-  { value: 'dark', label: '다크' },
+const modes: { value: Mode; label: string; icon: LucideIcon }[] = [
+  { value: 'system', label: '시스템', icon: Monitor },
+  { value: 'light', label: '라이트', icon: Sun },
+  { value: 'dark', label: '다크', icon: Moon },
 ]
 const accents: { value: Accent; label: string }[] = [
   { value: 'blue', label: '파랑' },
@@ -68,17 +69,19 @@ export default function AppearanceCard() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>화면 설정</CardTitle>
-        <CardDescription>이 브라우저에서 사용할 화면 모드와 포인트 색상을 선택하세요.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
+    <SettingsCard
+      icon={Palette}
+      tone="pink"
+      title="화면 설정"
+      description="이 브라우저에서 사용할 화면 모드와 포인트 색상을 선택하세요."
+    >
+      {/* PC에서는 모드와 색을 나란히, 좁으면 위아래로 */}
+      <div className="grid gap-6 lg:grid-cols-2">
         {/* fieldset + legend: 라디오 묶음에 제목을 붙이는 HTML 기본 방법. 화면 낭독기가 "화면 모드, 시스템"처럼 읽어준다 */}
         <fieldset>
           <legend className="mb-3 text-sm font-semibold">화면 모드</legend>
           <div className="flex flex-wrap gap-2">
-            {modes.map(({ value, label }) => (
+            {modes.map(({ value, label, icon: Icon }) => (
               // has-checked: 안에 있는 라디오가 선택됐을 때만 적용되는 Tailwind 조건 (CSS :has(:checked)).
               //   label 전체가 버튼처럼 보이고, 선택된 것만 옅은 포인트 색 배경이 된다
               <label
@@ -93,6 +96,7 @@ export default function AppearanceCard() {
                   onChange={() => update({ ...appearance, mode: value })}
                   className="accent-primary"
                 />
+                <Icon className="size-4" aria-hidden="true" />
                 {label}
               </label>
             ))}
@@ -127,7 +131,7 @@ export default function AppearanceCard() {
             브라우저 저장소를 사용할 수 없어 다음 방문에 설정이 유지되지 않을 수 있습니다.
           </p>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsCard>
   )
 }

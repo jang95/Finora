@@ -1,5 +1,7 @@
-import { Fragment, useState, type FormEvent } from 'react'
-import { ChevronDown, ChevronRight, Plus } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
+import { ChevronDown, ChevronRight, Plus, type LucideIcon } from 'lucide-react'
+import SettingsCard from '@/components/settings/SettingsCard'
+import type { Tone } from '@/lib/tones'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,7 +14,6 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { MAX_CATEGORY_DEPTH, type Category } from '@/types/category'
 import { flattenCategoryTree } from '@/utils/categoryTree'
@@ -36,8 +37,16 @@ const NAME_STYLE_BY_DEPTH: Record<number, string> = {
   3: 'text-sm text-muted-foreground',
 }
 
+// 목록 높이: 항상 5줄. 지출·수입 카드 높이가 같아지고, 넘치는 줄은 목록 안에서 스크롤한다.
+//   한 줄 = 버튼 2.75rem(size-11) + 위아래 여백 1rem(py-2) = 3.75rem → 5줄 18.75rem + 줄 사이 선 4px + 위아래 테두리 2px
+// calc(): 단위가 다른 값(rem, px)을 CSS가 계산하게 한다. Tailwind [ ] 안에서는 띄어쓰기 대신 _
+const LIST_HEIGHT = 'h-[calc(18.75rem_+_6px)]'
+
 interface CategorySectionProps {
   title: string
+  // 머리글 아이콘과 색 (지출 빨강 ↗ / 수입 초록 ↙, 거래 목록과 같은 모양)
+  icon: LucideIcon
+  tone: Tone
   categories: Category[]
   // 저장·삭제는 부모(SettingsPage)가 service로 처리한다. 실패하면 에러를 던지고, 여기서 받아 메시지를 보여준다.
   // parentId가 있으면 그 아래 하위 분류로 추가한다
@@ -47,7 +56,7 @@ interface CategorySectionProps {
 }
 
 // 수입 또는 지출 카테고리 한 묶음: 트리 목록 + 하위 분류 추가 + 이름 변경 + 삭제 + 대분류 추가 (결정 D23)
-function CategorySection({ title, categories, onAdd, onRename, onDelete }: CategorySectionProps) {
+function CategorySection({ title, icon, tone, categories, onAdd, onRename, onDelete }: CategorySectionProps) {
   const [newName, setNewName] = useState('')
   // 이름을 고치는 중인 카테고리 id. null이면 고치는 중인 것이 없다 (한 번에 하나만 고친다)
   const [editingId, setEditingId] = useState<number | null>(null)
@@ -84,6 +93,19 @@ function CategorySection({ title, categories, onAdd, onRename, onDelete }: Categ
     })
   }
 
+  // 새 대분류는 맨 아래에 생긴다. 목록이 5줄 높이라 가려질 수 있어서, 추가한 뒤 끝까지 스크롤해 보여준다.
+  // [useRef] 화면을 다시 그리지 않고 값을 기억하는 상자. .current로 읽고 쓴다.
+  //   listRef: <ul ref={listRef}>로 연결하면 실제 HTML 요소가 들어온다 (스크롤 위치를 직접 바꿀 때 필요)
+  //   scrollToEndRef: "다음에 목록이 바뀌면 끝으로 스크롤" 표시
+  const listRef = useRef<HTMLUListElement>(null)
+  const scrollToEndRef = useRef(false)
+  // useEffect는 화면이 그려진 뒤에 실행되므로, 이때는 새 줄까지 포함한 높이(scrollHeight)를 알 수 있다
+  useEffect(() => {
+    if (!scrollToEndRef.current) return
+    scrollToEndRef.current = false
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight })
+  }, [categories.length])
+
   // 추가·변경·삭제가 모두 "저장 중 표시 → 실행 → 실패하면 메시지"로 같아서 한 함수로 묶었다.
   // action: 실행할 작업을 함수로 받는다 (C#에서 Func<Task>를 넘기는 것과 같다)
   async function run(action: () => Promise<void>): Promise<boolean> {
@@ -110,7 +132,9 @@ function CategorySection({ title, categories, onAdd, onRename, onDelete }: Categ
       setError('카테고리 이름을 입력하세요.')
       return
     }
+    scrollToEndRef.current = true
     if (await run(() => onAdd(name))) setNewName('')
+    else scrollToEndRef.current = false
   }
 
   function startEdit(category: Category) {
@@ -166,17 +190,19 @@ function CategorySection({ title, categories, onAdd, onRename, onDelete }: Categ
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+    <SettingsCard icon={icon} tone={tone} title={title} description={`${categories.length}개`}>
+      <div className="flex flex-col gap-4">
         {categories.length === 0 ? (
-          <p className="text-sm text-muted-foreground">카테고리가 없습니다.</p>
+          <p className={`flex items-center justify-center rounded-md border text-sm text-muted-foreground ${LIST_HEIGHT}`}>
+            카테고리가 없습니다.
+          </p>
         ) : (
-          <ul className="divide-y overflow-hidden rounded-md border">
+          <ul
+            ref={listRef}
+            className={`divide-y overflow-y-auto rounded-md border [scrollbar-color:var(--muted-foreground)_transparent] [scrollbar-width:thin] ${LIST_HEIGHT}`}
+          >
             {/* 부모 바로 아래에 자식이 오도록 펼친 순서. depth만큼 들여 써서 트리처럼 보인다.
-                ul의 overflow-hidden: 줄마다 배경색이 있어서, 목록의 둥근 모서리 밖으로 배경이 삐져나오지 않게 자른다 */}
+                overflow-y-auto: 5줄을 넘을 때만 세로 스크롤이 생긴다. 줄 배경이 둥근 모서리 밖으로 나가는 것도 함께 잘라준다 */}
             {visibleRows.map(({ category, depth }) => (
               // [Fragment] 한 카테고리마다 <li>를 2개(카테고리 줄 + 하위 추가 입력칸)까지 돌려주려고 감싼다.
               //   <>...</>와 같지만 key를 붙여야 해서 이름을 쓴다. 화면에는 아무 태그도 남지 않는다
@@ -308,8 +334,8 @@ function CategorySection({ title, categories, onAdd, onRename, onDelete }: Categ
             추가
           </Button>
         </form>
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsCard>
   )
 }
 
