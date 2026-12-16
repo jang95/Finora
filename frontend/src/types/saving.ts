@@ -53,7 +53,15 @@ export interface SavingsSummary {
   interest: number
   netSaved: number // 이번 기간 저금 = 입금 + 이자 − 출금 (기존 금액 제외)
   totalBalance: number // to 날짜까지 모든 저금의 현재 금액 합계
-  protectionWarnings: { bankName: string; balance: number }[] // 예금자보호 한도(1억 원)를 넘는 금융기관
+  protectionWarnings: ProtectionWarning[] // 예금자보호 한도를 넘는 금융기관만
+}
+
+// 예금자보호 한도를 넘은 금융기관 하나
+export interface ProtectionWarning {
+  bankName: string
+  balance: number // 그 금융기관의 현재 금액 합계
+  limit: number // 보호 한도 (1억 원)
+  excess: number // 한도를 넘는 금액
 }
 
 // 화면에 보여줄 한국어 이름표.

@@ -68,9 +68,10 @@ public record SavingsSummaryResponse(
     decimal Interest,
     decimal NetSaved,
     decimal TotalBalance,
-    List<BankTotalResponse> ProtectionWarnings);
+    List<BankProtectionResponse> ProtectionWarnings);
 
-public record BankTotalResponse(string BankName, decimal Balance);
+// Limit: 예금자보호 한도, Excess: 한도를 넘는 금액 (= Balance − Limit)
+public record BankProtectionResponse(string BankName, decimal Balance, decimal Limit, decimal Excess);
 
 // GET /api/savings/opening-estimate — 이미 가입한 적금의 기존 금액 추정 (결정 D24)
 // - Count: 계산에 쓴 납입 회차 (요청에 없으면 오늘까지 돌아온 회차)

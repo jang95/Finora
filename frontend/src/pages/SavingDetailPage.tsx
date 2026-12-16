@@ -34,6 +34,7 @@ import { KIND_ICONS } from '@/components/saving/kindIcons'
 import BalanceHistoryCard from '@/components/saving/BalanceHistoryCard'
 import PeriodTimeline from '@/components/saving/PeriodTimeline'
 import ProgressRing from '@/components/saving/ProgressRing'
+import ProtectionNotice from '@/components/saving/ProtectionNotice'
 import SavingEntryFormDialog from '@/components/saving/SavingEntryFormDialog'
 import SavingFormDialog from '@/components/saving/SavingFormDialog'
 import WeeklyPlanCard from '@/components/saving/WeeklyPlanCard'
@@ -48,8 +49,10 @@ import {
   deleteSaving,
   deleteSavingEntry,
   getSavingDetail,
+  getSavingsSummary,
   savingDetailQueryKey,
   savingsQueryKey,
+  savingsSummaryQueryKey,
   updateSaving,
   updateSavingEntry,
   updateSavingStatus,
@@ -98,6 +101,16 @@ function SavingDetailPage() {
     queryFn: () => getSavingDetail(savingId),
     // enabled: false면 요청을 보내지 않는다. /savings/abc 같은 잘못된 주소 대비
     enabled: Number.isInteger(savingId),
+  })
+
+  // 이 저금의 금융기관이 예금자보호 한도를 넘었는지. 저금 목록과 같은 queryKey라서 목록에서 들어오면 캐시를 바로 쓴다.
+  // enabled: 금융기관 이름이 있고 돈이 남아 있는 저금일 때만 요청한다 (?.: 상세를 아직 못 불러왔으면 undefined)
+  const today = getToday()
+  const bankName = detailQuery.data?.saving.bankName
+  const summaryQuery = useQuery({
+    queryKey: savingsSummaryQueryKey(today, today),
+    queryFn: () => getSavingsSummary(today, today),
+    enabled: bankName !== undefined && detailQuery.data !== undefined && detailQuery.data.saving.balance > 0,
   })
 
   // 기록이 바뀌면 이 상세뿐 아니라 목록·합계(['savings'] 아래 전부)도 낡은 데이터가 된다.
@@ -202,6 +215,9 @@ function SavingDetailPage() {
 
   const showPlan = isActive
   const calc = saving.calculation
+  // 안내는 참고 정보라서 합계를 못 불러와도 화면을 막지 않고 안내만 빠진다
+  const protectionWarnings =
+    saving.balance > 0 ? (summaryQuery.data?.protectionWarnings.filter((w) => w.bankName === bankName) ?? []) : []
   // 기간 경과 막대는 진행 중이고, 기간 진행률과 끝나는 날짜가 모두 있을 때만
   const showTimeline = showPlan && calc.timeProgress !== undefined && saving.maturityDate !== undefined
 
@@ -260,6 +276,8 @@ function SavingDetailPage() {
           {actionError}
         </p>
       )}
+
+      <ProtectionNotice warnings={protectionWarnings} />
 
       {/* PC(lg 이상): 왼쪽 요약 + 오른쪽 기록 2열. minmax(0,1fr): 긴 글자가 있어도 열이 넘치지 않게.
           items-start: 두 열의 높이를 억지로 맞추지 않는다 (기록이 짧으면 카드도 짧게) */}

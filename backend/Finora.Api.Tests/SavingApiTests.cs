@@ -434,7 +434,7 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
 
     // ---- 기간별 저금 합계 ----
 
-    private record BankDto(string BankName, decimal Balance);
+    private record BankDto(string BankName, decimal Balance, decimal Limit, decimal Excess);
 
     private record SummaryDto(
         decimal Deposited, decimal Withdrawn, decimal Interest, decimal NetSaved, decimal TotalBalance, List<BankDto> ProtectionWarnings);
@@ -480,8 +480,19 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
         var summary = (await client.GetFromJsonAsync<SummaryDto>("/api/savings/summary?from=2026-01-01&to=2026-12-31"))!;
 
         var warning = Assert.Single(summary.ProtectionWarnings);
-        Assert.Equal("테스트은행", warning.BankName);
-        Assert.Equal(120000000m, warning.Balance);
+        // 1억 2천만 원 − 한도 1억 원 = 2천만 원 초과
+        Assert.Equal(new BankDto("테스트은행", 120000000m, 100000000m, 20000000m), warning);
+    }
+
+    [Fact]
+    public async Task Summary_DoesNotWarnWhenBankTotalIsExactlyTheLimit()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        await CreateSavingAsync(client, new { name = "딱 1억", kind = "Free", bankName = "테스트은행", startDate = "2026-01-01", openingAmount = 100000000 });
+
+        var summary = (await client.GetFromJsonAsync<SummaryDto>("/api/savings/summary?from=2026-01-01&to=2026-12-31"))!;
+
+        Assert.Empty(summary.ProtectionWarnings);
     }
 
     [Fact]

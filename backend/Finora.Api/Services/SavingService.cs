@@ -414,11 +414,12 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         var banks = await db.SavingEntries
             .Where(e => e.Saving.BankName != null)
             .GroupBy(e => e.Saving.BankName!)
-            .Select(g => new BankTotalResponse(g.Key, g.Sum(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount)))
+            .Select(g => new { BankName = g.Key, Balance = g.Sum(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount) })
             .ToListAsync(cancellationToken);
         var warnings = banks
             .Where(b => b.Balance > DepositProtectionLimit)
             .OrderByDescending(b => b.Balance)
+            .Select(b => new BankProtectionResponse(b.BankName, b.Balance, DepositProtectionLimit, b.Balance - DepositProtectionLimit))
             .ToList();
 
         return ServiceResult<SavingsSummaryResponse>.Ok(new SavingsSummaryResponse(

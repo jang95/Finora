@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { PiggyBank, Plus } from 'lucide-react'
 import MoneyText from '@/components/common/MoneyText'
+import ProtectionNotice from '@/components/saving/ProtectionNotice'
 import SavingCard from '@/components/saving/SavingCard'
 import SavingFormDialog from '@/components/saving/SavingFormDialog'
 import { Button } from '@/components/ui/button'
@@ -89,6 +90,9 @@ function SavingsPage() {
           진행 중 {savings.filter((s) => s.status === 'Active').length}개
         </CardContent>
       </Card>
+
+      {/* 예금자보호 한도를 넘은 금융기관이 없으면 빈 배열이라 아무것도 나오지 않는다 */}
+      <ProtectionNotice warnings={summary.protectionWarnings} />
 
       {/* value/onValueChange: 탭 상태를 우리 state가 쥔다 (제어 컴포넌트, TransactionsPage 설명 참고).
           처음에는 defaultValue로 Tabs에 맡겼지만, 등록 후 탭을 코드로 바꿔야 해서 제어 방식으로 바꿨다.
