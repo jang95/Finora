@@ -7,10 +7,12 @@
 
 | 할 일 | 명령어 |
 |---|---|
-| 처음 배포 / 새 버전 배포 | `git pull` 후 `docker compose -f compose.prod.yaml up -d --build` |
+| 처음 배포 / 새 버전 배포 | `git pull` 후 `docker compose -f compose.prod.yaml build --pull`, 이어서 `docker compose -f compose.prod.yaml up -d` |
 | 상태 보기 | `docker compose -f compose.prod.yaml ps` |
 | 로그 보기 | `docker compose -f compose.prod.yaml logs -f api` |
 | 초대코드 발급 | `docker compose -f compose.prod.yaml run --rm api invite create` (코드는 어디에도 기록하지 않는다) |
+
+`--pull`: 바탕 이미지(.NET, Node)를 새로 받는다. 로그인(ASP.NET Core Identity) 코드는 NuGet이 아니라 .NET 이미지 안에 있어서, 이 옵션 없이 빌드하면 노트북에 남은 예전 이미지를 다시 써서 **보안 패치가 들어가지 않는다**.
 
 배포하면 `migrate`가 DB 구조를 먼저 적용하고, 성공해야 `api`가 시작된다. 로그인 Cookie 키는 volume에 있어서 배포해도 로그아웃되지 않는다.
 

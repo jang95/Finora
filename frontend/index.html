@@ -6,12 +6,48 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Finora</title>
     <script>
-      // OS 다크모드 설정에 맞춰 <html class="dark">를 붙인다. 화면이 그려지기 전에 실행해 깜빡임을 막는다.
-      const darkQuery = matchMedia('(prefers-color-scheme: dark)')
-      const applyTheme = () =>
-        document.documentElement.classList.toggle('dark', darkQuery.matches)
-      applyTheme()
-      darkQuery.addEventListener('change', applyTheme)
+      // 저장된 화면 설정(모드·포인트 색)을 React가 화면을 그리기 전에 적용한다 (결정 D29).
+      // React 코드 안에서 적용하면 첫 화면이 기본 테마로 잠깐 보였다가 바뀌어 깜빡인다.
+      // (() => { ... })(): 즉시 실행 함수. 만들자마자 바로 실행해서 안의 변수(mode, accent)가 전역에 새지 않게 한다
+      (() => {
+        const media = matchMedia('(prefers-color-scheme: dark)')
+        const modes = ['system', 'light', 'dark']
+        const accents = ['blue', 'navy', 'violet', 'teal', 'orange']
+        let mode = 'system'
+        let accent = 'blue'
+        // localStorage: 브라우저에 문자열을 저장하는 곳 (새로고침·재방문 후에도 남는다). 서버로 가지 않으므로 이 브라우저에만 적용된다
+        try {
+          const saved = JSON.parse(localStorage.getItem('finora-appearance') || '{}')
+          if (modes.includes(saved.mode)) mode = saved.mode
+          if (accents.includes(saved.accent)) accent = saved.accent
+        } catch { /* 저장소를 못 쓰거나 값이 깨졌으면 기본값(시스템·파랑)을 쓴다 */ }
+        // <html class="dark">와 <html data-accent="violet">를 바꾸면 index.css의 색 변수가 바뀌어 화면 전체에 적용된다
+        const apply = () => {
+          document.documentElement.classList.toggle('dark', mode === 'dark' || (mode === 'system' && media.matches))
+          document.documentElement.dataset.accent = accent
+        }
+        // 설정 화면(AppearanceCard)이 보내는 직접 만든 이벤트(CustomEvent). event.detail에 새 설정이 담겨 온다
+        window.addEventListener('finora-appearance', (event) => {
+          if (modes.includes(event.detail.mode)) mode = event.detail.mode
+          if (accents.includes(event.detail.accent)) accent = event.detail.accent
+          apply()
+        })
+        // storage 이벤트: 같은 브라우저의 "다른 탭"에서 localStorage를 바꿨을 때 이 탭에 알려준다.
+        // 이 탭에도 적용하고, 열려 있는 설정 카드의 선택 표시도 맞추도록 finora-appearance-sync를 보낸다
+        window.addEventListener('storage', (event) => {
+          if (event.key !== 'finora-appearance') return
+          try {
+            const saved = JSON.parse(event.newValue || '{}')
+            mode = modes.includes(saved.mode) ? saved.mode : 'system'
+            accent = accents.includes(saved.accent) ? saved.accent : 'blue'
+          } catch { mode = 'system'; accent = 'blue' }
+          apply()
+          window.dispatchEvent(new CustomEvent('finora-appearance-sync', { detail: { mode, accent } }))
+        })
+        // 시스템 모드일 때 OS 다크모드를 켜고 끄면 바로 따라간다
+        media.addEventListener('change', apply)
+        apply()
+      })()
     </script>
   </head>
   <body>

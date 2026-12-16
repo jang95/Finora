@@ -48,7 +48,18 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
                 .OrderByDescending(e => e.Date)
                 .ThenByDescending(e => e.Id))
             .ToListAsync(cancellationToken);
-        return ServiceResult<SavingDetailResponse>.Ok(new SavingDetailResponse(saving, entries));
+        // 이미 불러온 기록으로 계산한다 (DB에 다시 묻지 않는다)
+        var history = SavingCalculator.BalanceHistory(entries.Select(e => (e.Date, e.Type, e.Amount)));
+        // 계획표는 진행 중일 때만. 만기 수령·해지로 돈을 꺼내면 넣은 원금이 0이 되어 모두 "밀림"으로 나온다.
+        // is { … }: 속성 패턴. 여러 조건을 한 번에 확인하고, null이 아닌 값은 변수(maturity, firstWeek)로 꺼내 쓴다
+        var weeklyPlan = saving is
+        {
+            Status: SavingStatus.Active, PaymentType: SavingPaymentType.WeeklyIncreasing,
+            MaturityDate: { } maturity, PlannedAmount: { } firstWeek,
+        }
+            ? SavingCalculator.WeeklyPlan(saving.StartDate, maturity, firstWeek, saving.Calculation.PaidPrincipal, KoreaTime.Today(time))
+            : null;
+        return ServiceResult<SavingDetailResponse>.Ok(new SavingDetailResponse(saving, entries, history, weeklyPlan));
     }
 
     public async Task<ServiceResult<SavingResponse>> CreateAsync(SaveSavingRequest request, CancellationToken cancellationToken)
@@ -403,11 +414,12 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         var banks = await db.SavingEntries
             .Where(e => e.Saving.BankName != null)
             .GroupBy(e => e.Saving.BankName!)
-            .Select(g => new BankTotalResponse(g.Key, g.Sum(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount)))
+            .Select(g => new { BankName = g.Key, Balance = g.Sum(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount) })
             .ToListAsync(cancellationToken);
         var warnings = banks
             .Where(b => b.Balance > DepositProtectionLimit)
             .OrderByDescending(b => b.Balance)
+            .Select(b => new BankProtectionResponse(b.BankName, b.Balance, DepositProtectionLimit, b.Balance - DepositProtectionLimit))
             .ToList();
 
         return ServiceResult<SavingsSummaryResponse>.Ok(new SavingsSummaryResponse(

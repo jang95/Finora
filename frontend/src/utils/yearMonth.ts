@@ -39,3 +39,13 @@ export function getToday(): string {
   const today = new Date()
   return toDateKey({ year: today.getFullYear(), month: today.getMonth() + 1 }, today.getDate())
 }
+
+// 두 날짜('YYYY-MM-DD') 사이의 일 수 (to - from). 저금 상세의 D-day 표시용 (금액 계산이 아니라 화면 표시).
+// Date.UTC: 시간대·서머타임 영향 없이 "그 날짜의 0시"를 밀리초 숫자로 만든다. 빼서 하루(86,400,000ms)로 나누면 일 수
+export function daysBetween(from: string, to: string): number {
+  const toUtc = (date: string) => {
+    const [year, month, day] = date.split('-').map(Number)
+    return Date.UTC(year, month - 1, day)
+  }
+  return Math.round((toUtc(to) - toUtc(from)) / 86_400_000)
+}

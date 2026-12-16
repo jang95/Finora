@@ -121,7 +121,8 @@ docker compose -f compose.prod.yaml exec db sh -c 'psql -P pager=off -U "$POSTGR
 
 ```bash
 free -h                                          # Swap이 0이면 빌드 중 메모리가 부족할 수 있다 → 아래 참고 (Mint는 기본으로 약 4GB Swap 파일을 만든다)
-docker compose -f compose.prod.yaml up -d --build
+docker compose -f compose.prod.yaml build --pull
+docker compose -f compose.prod.yaml up -d
 curl http://127.0.0.1:8080/api/health            # {"status":"ok","database":"connected"}
 ```
 

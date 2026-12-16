@@ -1,4 +1,5 @@
 using Finora.Api.Data.Entities;
+using Finora.Api.DTOs;
 
 namespace Finora.Api.Services;
 
@@ -96,6 +97,40 @@ public static class SavingCalculator
         if (from.AddMonths(months) > to) months--;
         return months;
     }
+
+    // 날짜별 누적 금액 (저금 상세의 누적 그래프). 오래된 날짜부터, 기록이 있는 날만. 마지막 점 = 현재 금액.
+    // 같은 날 기록이 여러 건이면 하루에 점 하나로 합친다 (만기 수령일은 이자와 출금이 같은 날이라 0원이 된다)
+    // (DateOnly Date, …)는 튜플: 클래스를 따로 만들지 않고 값 몇 개를 묶는 방법 (TypeScript의 { date, type, amount } 객체와 비슷)
+    public static List<SavingBalancePoint> BalanceHistory(IEnumerable<(DateOnly Date, SavingEntryType Type, decimal Amount)> entries)
+    {
+        var balance = 0m;
+        var points = new List<SavingBalancePoint>();
+        foreach (var day in entries.GroupBy(e => e.Date).OrderBy(g => g.Key))
+        {
+            balance += day.Sum(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount);
+            points.Add(new SavingBalancePoint(day.Key, balance));
+        }
+        return points;
+    }
+
+    // 26주형 적금의 주차별 계획표 (저금 상세). 가입일이 1주차이고 7일마다 첫 주 금액만큼 늘어난다.
+    // 입금 기록에는 "몇 주차"라는 정보가 없다 → 넣은 원금(기존 금액 포함)을 1주차부터 차례로 채워서,
+    // 그 주까지의 합계를 채웠으면 납입으로 본다. 그래서 중간에 한 주를 빼먹으면 가장 뒤의 주가 밀린 것으로 나온다.
+    public static List<SavingWeek> WeeklyPlan(DateOnly start, DateOnly maturity, decimal firstWeek, decimal paidPrincipal, DateOnly today) =>
+        Enumerable.Range(1, WeeklyCount(start, maturity))
+            .Select(week =>
+            {
+                var date = start.AddDays(7 * (week - 1));
+                var total = WeeklySum(firstWeek, week);
+                // 조건 ? 값 : 다음 조건 … 을 이어 쓰면 위에서부터 처음 맞는 값이 된다 (if / else if와 같다)
+                var status =
+                    paidPrincipal >= total ? SavingWeekStatus.Paid
+                    : today < date ? SavingWeekStatus.Upcoming
+                    : today < date.AddDays(7) ? SavingWeekStatus.Current
+                    : SavingWeekStatus.Missed;
+                return new SavingWeek(week, date, firstWeek * week, total, status);
+            })
+            .ToList();
 
     // ---- 내부 계산 ----
 

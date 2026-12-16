@@ -1,3 +1,4 @@
+import { ReceiptText } from 'lucide-react'
 import MoneyText from '@/components/common/MoneyText'
 import TransactionRow from '@/components/transaction/TransactionRow'
 import { Card } from '@/components/ui/card'
@@ -11,8 +12,14 @@ interface DailyTransactionListProps {
 
 // 날짜별로 묶은 거래 목록. 날짜 제목 줄에 그날 수입/지출 소계를 붙인다.
 function DailyTransactionList({ days, onSelect }: DailyTransactionListProps) {
+  // 빈 화면도 카드 안에 아이콘과 함께 보여준다. 글자만 덩그러니 있으면 화면이 깨진 것처럼 보인다
   if (days.length === 0) {
-    return <p className="text-muted-foreground">거래 내역이 없습니다.</p>
+    return (
+      <Card className="items-center gap-2 py-10 text-center text-sm text-muted-foreground">
+        <ReceiptText className="size-8 text-muted-foreground/60" aria-hidden="true" />
+        거래 내역이 없습니다.
+      </Card>
+    )
   }
 
   return (
@@ -40,13 +47,14 @@ function DailyTransactionList({ days, onSelect }: DailyTransactionListProps) {
 }
 
 // 날짜 제목 줄: "10월 7일 (수)"  ···  +수입  -지출 (0원인 쪽은 생략)
+// 날짜를 진한 글자로 두어, 긴 목록을 훑을 때 날짜 경계가 눈에 먼저 들어오게 한다
 function DayHeader({ day }: { day: DailyTransactions }) {
   return (
-    <div className="flex items-center justify-between gap-4 border-b bg-muted/50 px-4 py-2 text-xs font-medium">
-      <span className="text-muted-foreground">{formatDate(day.date)}</span>
-      <span className="flex gap-3">
-        {day.income > 0 && <MoneyText amount={day.income} tone="income" />}
-        {day.expense > 0 && <MoneyText amount={day.expense} tone="expense" />}
+    <div className="flex items-center justify-between gap-4 border-b bg-muted px-4 py-2.5 text-xs">
+      <span className="text-sm font-semibold">{formatDate(day.date)}</span>
+      <span className="flex gap-3 font-medium">
+        {day.income > 0 && <span className="text-income">+<MoneyText amount={day.income} /></span>}
+        {day.expense > 0 && <span className="text-expense">-<MoneyText amount={day.expense} /></span>}
       </span>
     </div>
   )

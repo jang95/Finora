@@ -53,7 +53,15 @@ export interface SavingsSummary {
   interest: number
   netSaved: number // 이번 기간 저금 = 입금 + 이자 − 출금 (기존 금액 제외)
   totalBalance: number // to 날짜까지 모든 저금의 현재 금액 합계
-  protectionWarnings: { bankName: string; balance: number }[] // 예금자보호 한도(1억 원)를 넘는 금융기관
+  protectionWarnings: ProtectionWarning[] // 예금자보호 한도를 넘는 금융기관만
+}
+
+// 예금자보호 한도를 넘은 금융기관 하나
+export interface ProtectionWarning {
+  bankName: string
+  balance: number // 그 금융기관의 현재 금액 합계
+  limit: number // 보호 한도 (1억 원)
+  excess: number // 한도를 넘는 금액
 }
 
 // 화면에 보여줄 한국어 이름표.
@@ -114,6 +122,25 @@ export interface SavingEntry {
 export interface SavingDetail {
   saving: Saving
   entries: SavingEntry[]
+  balanceHistory: SavingBalancePoint[]
+  weeklyPlan?: SavingWeek[] // 진행 중인 26주형 적금만
+}
+
+// 26주 계획표의 한 주. 상태: 납입함 / 밀림 / 이번 주 / 예정 (Backend가 넣은 원금을 1주차부터 채워서 정한다)
+export type SavingWeekStatus = 'Paid' | 'Missed' | 'Current' | 'Upcoming'
+
+export interface SavingWeek {
+  week: number
+  date: string
+  amount: number // 그 주에 넣을 금액
+  total: number // 그 주까지의 합계
+  status: SavingWeekStatus
+}
+
+// 누적 그래프의 점 하나: 그날 기록을 모두 반영한 뒤의 금액 (오래된 날짜부터, 기록이 있는 날만)
+export interface SavingBalancePoint {
+  date: string
+  balance: number
 }
 
 // 기록 추가·수정 요청 (SaveSavingEntryRequest). 기존 금액(Opening)은 여기로 보내지 않는다 (저금 등록·수정의 openingAmount로)

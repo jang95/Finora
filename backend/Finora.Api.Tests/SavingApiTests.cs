@@ -25,7 +25,11 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
 
     private record EntryDto(int Id, string Date, string Type, decimal Amount, string? Memo, int? TransactionId, int? CategoryId, string? CategoryName);
 
-    private record DetailDto(SavingDto Saving, List<EntryDto> Entries);
+    private record PointDto(string Date, decimal Balance);
+
+    private record WeekDto(int Week, string Date, decimal Amount, decimal Total, string Status);
+
+    private record DetailDto(SavingDto Saving, List<EntryDto> Entries, List<PointDto> BalanceHistory, List<WeekDto>? WeeklyPlan = null);
 
     // 종류별 최소 입력 (가짜 데이터)
     private static object Free(decimal? openingAmount = null) =>
@@ -73,6 +77,8 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
         var opening = Assert.Single(detail.Entries);
         Assert.Equal("Opening", opening.Type);
         Assert.Equal("2026-01-10", opening.Date);
+        // 누적 그래프 점도 함께 온다
+        Assert.Equal(new PointDto("2026-01-10", 1500000m), Assert.Single(detail.BalanceHistory));
     }
 
     [Fact]
@@ -428,7 +434,7 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
 
     // ---- 기간별 저금 합계 ----
 
-    private record BankDto(string BankName, decimal Balance);
+    private record BankDto(string BankName, decimal Balance, decimal Limit, decimal Excess);
 
     private record SummaryDto(
         decimal Deposited, decimal Withdrawn, decimal Interest, decimal NetSaved, decimal TotalBalance, List<BankDto> ProtectionWarnings);
@@ -457,6 +463,35 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
     }
 
     [Fact]
+    public async Task Ledger_ShowsNetSavedAndBalanceAfterSaving()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var saving = await CreateSavingAsync(client, new { name = "여행 자금", kind = "Free", startDate = "2026-03-01", openingAmount = 200000 });
+        await AddEntryAsync(client, saving.Id, new { date = "2026-03-01", type = "Deposit", amount = 50000 }, HttpStatusCode.Created);
+        await AddEntryAsync(client, saving.Id, new { date = "2026-03-31", type = "Withdrawal", amount = 20000 }, HttpStatusCode.Created);
+        // 이자는 가계부 수입으로도 기록된다 → 합계 +1,000, 저금 +1,000이라 남은 돈은 그대로
+        await AddEntryAsync(client, saving.Id, new { date = "2026-03-31", type = "Interest", amount = 1000, recordAsIncome = true }, HttpStatusCode.Created);
+        await AddEntryAsync(client, saving.Id, new { date = "2026-04-01", type = "Deposit", amount = 7000 }, HttpStatusCode.Created);
+
+        // 3월: 합계 1,000, 저금 50,000 − 20,000 + 1,000 = 31,000 → 남은 돈 −30,000 (기존 금액 20만 원은 빠진다)
+        var march = await client.GetFromJsonAsync<JsonElement>("/api/transactions/monthly?year=2026&month=3");
+        Assert.Equal(31000m, march.GetProperty("netSaved").GetDecimal());
+        Assert.Equal(-30000m, march.GetProperty("balanceAfterSaving").GetDecimal());
+        var summary = (await client.GetFromJsonAsync<SummaryDto>("/api/savings/summary?from=2026-03-01&to=2026-03-31"))!;
+        Assert.Equal(summary.NetSaved, march.GetProperty("netSaved").GetDecimal());
+
+        // 한 해: 4월 입금까지
+        var year = await client.GetFromJsonAsync<JsonElement>("/api/transactions/yearly?year=2026");
+        Assert.Equal(38000m, year.GetProperty("netSaved").GetDecimal());
+        Assert.Equal(-37000m, year.GetProperty("balanceAfterSaving").GetDecimal());
+
+        // 다른 사용자의 가계부에는 내 저금이 섞이지 않는다
+        var other = await _server.RegisterAndLoginAsync();
+        var othersMarch = await other.GetFromJsonAsync<JsonElement>("/api/transactions/monthly?year=2026&month=3");
+        Assert.Equal(0m, othersMarch.GetProperty("netSaved").GetDecimal());
+    }
+
+    [Fact]
     public async Task Summary_WarnsWhenBankTotalExceedsProtectionLimit()
     {
         var client = await _server.RegisterAndLoginAsync();
@@ -474,8 +509,19 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
         var summary = (await client.GetFromJsonAsync<SummaryDto>("/api/savings/summary?from=2026-01-01&to=2026-12-31"))!;
 
         var warning = Assert.Single(summary.ProtectionWarnings);
-        Assert.Equal("테스트은행", warning.BankName);
-        Assert.Equal(120000000m, warning.Balance);
+        // 1억 2천만 원 − 한도 1억 원 = 2천만 원 초과
+        Assert.Equal(new BankDto("테스트은행", 120000000m, 100000000m, 20000000m), warning);
+    }
+
+    [Fact]
+    public async Task Summary_DoesNotWarnWhenBankTotalIsExactlyTheLimit()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        await CreateSavingAsync(client, new { name = "딱 1억", kind = "Free", bankName = "테스트은행", startDate = "2026-01-01", openingAmount = 100000000 });
+
+        var summary = (await client.GetFromJsonAsync<SummaryDto>("/api/savings/summary?from=2026-01-01&to=2026-12-31"))!;
+
+        Assert.Empty(summary.ProtectionWarnings);
     }
 
     [Fact]
@@ -499,6 +545,35 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
 
     private static async Task<DetailDto> DetailAsync(HttpClient client, int id) =>
         (await client.GetFromJsonAsync<DetailDto>($"/api/savings/{id}"))!;
+
+    // ---- 26주 계획표 ----
+
+    [Fact]
+    public async Task Detail_WeeklyPlan_OnlyForActiveWeeklySaving()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+
+        // 다른 종류(정액)는 계획표가 없다
+        var fixedSaving = await CreateSavingAsync(client, Installment());
+        Assert.Null((await DetailAsync(client, fixedSaving.Id)).WeeklyPlan);
+
+        // 26주형: 기존 금액 3만 원 = 1주차(1만) + 2주차(2만)까지 채움
+        var weekly = await CreateSavingAsync(client, new
+        {
+            name = "테스트 26주", kind = "Installment", startDate = "2026-01-01", maturityDate = "2026-07-02",
+            interestRate = 4, paymentType = "WeeklyIncreasing", plannedAmount = 10000, openingAmount = 30000,
+        });
+        var plan = (await DetailAsync(client, weekly.Id)).WeeklyPlan;
+        Assert.NotNull(plan);
+        Assert.Equal(26, plan.Count);
+        Assert.Equal(new WeekDto(2, "2026-01-08", 20000m, 30000m, "Paid"), plan[1]);
+        Assert.NotEqual("Paid", plan[2].Status);
+
+        // 중도해지하면(완료) 계획표를 보내지 않는다
+        var closed = await client.PostAsJsonAsync($"/api/savings/{weekly.Id}/close", new { type = "Cancel", date = "2026-02-01" });
+        closed.EnsureSuccessStatusCode();
+        Assert.Null((await DetailAsync(client, weekly.Id)).WeeklyPlan);
+    }
 
     // ---- 기존 금액 추정 ----
 

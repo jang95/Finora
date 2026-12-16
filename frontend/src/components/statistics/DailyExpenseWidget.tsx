@@ -1,3 +1,4 @@
+import { Activity } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import MoneyText from '@/components/common/MoneyText'
@@ -34,6 +35,8 @@ function DailyExpenseWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={Activity}
+      tone="expense"
       title="일별 지출 추이"
       description={formatPeriod(period)}
       isStale={dailyQuery.isPlaceholderData}
@@ -55,10 +58,10 @@ function DailyExpenseChart({ days }: { days: DailyTotal[] }) {
       <ChartContainer config={chartConfig} className="aspect-auto h-56 w-full">
         {/* AreaChart: 선 아래를 옅게 칠한 그래프. 한 가지 값의 흐름을 볼 때 쓴다 (값이 두 개 이상이면 선만 긋는 LineChart) */}
         <AreaChart data={days} margin={{ left: 0, right: 8 }} accessibilityLayer>
-          <CartesianGrid vertical={false} />
+          <CartesianGrid vertical={false} strokeDasharray="3 4" />
           {/* minTickGap: 눈금 글자 사이 최소 간격(px). 날짜가 많으면 Recharts가 알아서 일부만 보여준다 */}
-          <XAxis dataKey="date" tickFormatter={shortDate} tickLine={false} axisLine={false} minTickGap={24} />
-          <YAxis tickFormatter={formatMoneyCompact} tickLine={false} axisLine={false} width={48} />
+          <XAxis dataKey="date" tickFormatter={shortDate} tickLine={false} axisLine={false} tickMargin={10} minTickGap={24} />
+          <YAxis tickFormatter={formatMoneyCompact} tickLine={false} axisLine={false} tickMargin={8} width={48} />
           {/* 툴팁 제목은 '10월 7일 (수)'처럼 길게 */}
           <MoneyTooltip config={chartConfig} labelFormatter={(label) => formatDate(String(label))} />
           {/* 선 2px + 아래 영역은 같은 색을 10%만 (영역이 진하면 선이 묻힌다).

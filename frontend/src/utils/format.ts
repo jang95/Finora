@@ -56,7 +56,10 @@ export function formatMoneyCompact(amount: number): string {
 const ratioFormatter = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
 
 // 비중 표시. 부호 없이 소수 첫째 자리까지. 35.4821 → "35.5%"
-export function formatRatio(value: number): string {
+// hasAmount: 비율의 바탕 금액이 0원이 아닌지. Backend가 비율을 소수 첫째 자리로 반올림해서 보내므로(결정 D4)
+//   아주 작은 비중(0.012%)은 0으로 온다. 금액이 있는데 0%로 보이면 틀린 정보라서 "<0.1%"로 쓴다
+export function formatRatio(value: number, hasAmount = false): string {
+  if (hasAmount && value < 0.1) return '<0.1%'
   return `${ratioFormatter.format(value)}%`
 }
 

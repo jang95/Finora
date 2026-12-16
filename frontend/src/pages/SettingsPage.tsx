@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowDownLeft, ArrowUpRight } from 'lucide-react'
 import AccountCard from '@/components/settings/AccountCard'
 import CategorySection from '@/components/settings/CategorySection'
 import PasswordChangeCard from '@/components/settings/PasswordChangeCard'
 import ServerStatusCard from '@/components/settings/ServerStatusCard'
+import AppearanceCard from '@/components/settings/AppearanceCard'
 import {
   addCategory,
   categoriesQueryKey,
@@ -59,6 +61,10 @@ function SettingsPage() {
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-bold">설정</h1>
 
+      <AccountCard />
+
+      <AppearanceCard />
+
       {isPending ? (
         <p className="text-muted-foreground">불러오는 중...</p>
       ) : error ? (
@@ -66,18 +72,19 @@ function SettingsPage() {
           {error.message}
         </p>
       ) : (
-        // PC에서는 수입/지출을 나란히, 모바일에서는 위아래로
-        <div className="grid gap-6 md:grid-cols-2">
-          <CategorySection title="지출 카테고리" {...sectionProps('Expense')} />
-          <CategorySection title="수입 카테고리" {...sectionProps('Income')} />
+        // PC에서는 수입/지출을 나란히, 모바일에서는 위아래로.
+        // 목록 높이가 5줄로 고정이라(CategorySection의 LIST_HEIGHT) 두 카드 높이가 같다.
+        // items-start: 한쪽에만 오류 문구가 떠도 다른 카드까지 늘어나지 않게 한다
+        <div className="grid items-start gap-6 md:grid-cols-2">
+          <CategorySection title="지출 카테고리" icon={ArrowUpRight} tone="expense" {...sectionProps('Expense')} />
+          <CategorySection title="수입 카테고리" icon={ArrowDownLeft} tone="income" {...sectionProps('Income')} />
         </div>
       )}
 
-      <AccountCard />
-
-      <PasswordChangeCard />
-
-      <ServerStatusCard />
+      <div className="grid items-start gap-6 md:grid-cols-2">
+        <PasswordChangeCard />
+        <ServerStatusCard />
+      </div>
     </div>
   )
 }

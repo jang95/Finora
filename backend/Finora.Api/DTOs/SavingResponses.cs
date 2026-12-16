@@ -35,8 +35,25 @@ public record SavingEntryResponse(
     int? CategoryId,
     string? CategoryName);
 
-// GET /api/savings/{id} — 저금 + 기록 목록(최신 날짜순)
-public record SavingDetailResponse(SavingResponse Saving, List<SavingEntryResponse> Entries);
+// 누적 그래프의 점 하나: 그날 기록을 모두 반영한 뒤의 금액
+public record SavingBalancePoint(DateOnly Date, decimal Balance);
+
+// 26주 계획표의 한 주 상태: 납입함 / 밀림(그 주가 지났는데 못 채움) / 이번 주 / 예정
+public enum SavingWeekStatus
+{
+    Paid,
+    Missed,
+    Current,
+    Upcoming,
+}
+
+// 26주 계획표의 한 주: 주차(1부터), 넣는 날, 그 주 금액, 그 주까지의 합계, 상태
+public record SavingWeek(int Week, DateOnly Date, decimal Amount, decimal Total, SavingWeekStatus Status);
+
+// GET /api/savings/{id} — 저금 + 기록 목록(최신 날짜순) + 날짜별 누적 금액(오래된 날짜순, 기록이 있는 날만)
+// - WeeklyPlan: 진행 중인 26주형 적금의 주차별 계획표. 다른 저금은 null
+public record SavingDetailResponse(
+    SavingResponse Saving, List<SavingEntryResponse> Entries, List<SavingBalancePoint> BalanceHistory, List<SavingWeek>? WeeklyPlan);
 
 // GET /api/savings/summary?from&to — 기간별 저금 합계 (가계부 요약·대시보드 저금 카드, 결정 D24)
 // - Deposited / Withdrawn / Interest: 기간 안의 입금·출금·이자 합계. 기존 금액(Opening)은 뺀다 (지난 기간에 모은 돈)
@@ -51,9 +68,10 @@ public record SavingsSummaryResponse(
     decimal Interest,
     decimal NetSaved,
     decimal TotalBalance,
-    List<BankTotalResponse> ProtectionWarnings);
+    List<BankProtectionResponse> ProtectionWarnings);
 
-public record BankTotalResponse(string BankName, decimal Balance);
+// Limit: 예금자보호 한도, Excess: 한도를 넘는 금액 (= Balance − Limit)
+public record BankProtectionResponse(string BankName, decimal Balance, decimal Limit, decimal Excess);
 
 // GET /api/savings/opening-estimate — 이미 가입한 적금의 기존 금액 추정 (결정 D24)
 // - Count: 계산에 쓴 납입 회차 (요청에 없으면 오늘까지 돌아온 회차)

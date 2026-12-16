@@ -82,7 +82,9 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
 
         var income = days.Sum(d => d.Income);
         var expense = days.Sum(d => d.Expense);
-        return new MonthlyLedgerResponse(income, expense, income - expense, days);
+        var balance = income - expense;
+        var netSaved = await NetSavedAsync(from, to, cancellationToken);
+        return new MonthlyLedgerResponse(income, expense, balance, netSaved, balance - netSaved, days);
     }
 
     // 한 해: 1~12월 각각의 합계. 합계는 DB(PostgreSQL)에서 계산해서 12줄만 받아 온다.
@@ -117,10 +119,20 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
 
         var totalIncome = months.Sum(m => m.Income);
         var totalExpense = months.Sum(m => m.Expense);
-        return new YearlyLedgerResponse(totalIncome, totalExpense, totalIncome - totalExpense, months);
+        var balance = totalIncome - totalExpense;
+        var netSaved = await NetSavedAsync(from, to, cancellationToken);
+        return new YearlyLedgerResponse(totalIncome, totalExpense, balance, netSaved, balance - netSaved, months);
     }
 
     // ---- 내부 도우미 ----
+
+    // from ~ to 전날까지의 저금 = 입금 + 이자 − 출금. 기존 금액(Opening)은 지난 기간에 모은 돈이라 뺀다.
+    // 저금 합계 API(SavingService.GetSummaryAsync)의 NetSaved와 같은 규칙이다 (SavingApiTests에서 두 값이 같은지 확인).
+    // db.SavingEntries에도 Global Query Filter가 붙어서 내 저금만 더한다
+    private Task<decimal> NetSavedAsync(DateOnly from, DateOnly to, CancellationToken cancellationToken) =>
+        db.SavingEntries
+            .Where(e => e.Date >= from && e.Date < to && e.Type != SavingEntryType.Opening)
+            .SumAsync(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount, cancellationToken);
 
     // Entity → 응답 DTO. 식(Expression)으로 두면 EF Core가 SQL로 바꿔서 필요한 컬럼만 조회한다.
     // t.Category!.Name: 카테고리 이름을 JOIN으로 가져온다. (카테고리가 없으면 null)

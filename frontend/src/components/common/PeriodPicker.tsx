@@ -77,6 +77,8 @@ function PeriodPicker({ value, onChange }: PeriodPickerProps) {
                   key={option.value}
                   value={option.value}
                   onClick={option.value === 'custom' && value.unit === 'custom' ? openCalendar : undefined}
+                  // data-* 속성: 화면에는 영향 없는 표시. 아래 onInteractOutside에서 "직접" 탭인지 알아보는 데 쓴다
+                  data-period-custom={option.value === 'custom' || undefined}
                 >
                   {option.label}
                 </TabsTrigger>
@@ -96,7 +98,19 @@ function PeriodPicker({ value, onChange }: PeriodPickerProps) {
         </div>
       </div>
 
-      <PopoverContent className="w-auto p-0" align="start">
+      {/* onInteractOutside: 창 바깥을 누르거나 포커스가 바깥으로 가면 닫기 직전에 불린다.
+          "직접" 탭은 마우스를 누르는 순간(mousedown) 달력을 여는데, 이어서 탭에 포커스가 가면
+          그것을 "바깥 조작"으로 보고 바로 닫아 버렸다. 그래서 "직접" 탭에서 생긴 조작이면 preventDefault()로 닫기를 취소한다.
+          closest(): 눌린 요소부터 부모 쪽으로 올라가며 선택자에 맞는 요소를 찾는다 (없으면 null) */}
+      <PopoverContent
+        className="w-auto p-0"
+        align="start"
+        onInteractOutside={(event) => {
+          if (event.target instanceof Element && event.target.closest('[data-period-custom]')) {
+            event.preventDefault()
+          }
+        }}
+      >
         {/* mode="range": 시작·끝 두 날짜를 고르는 달력. locale={ko}: 요일·월 이름을 한국어로 */}
         <Calendar mode="range" selected={draft} onSelect={setDraft} defaultMonth={draft?.from} locale={ko} />
         <div className="flex justify-end gap-2 border-t p-3">

@@ -1,3 +1,4 @@
+import { ChartPie } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Cell, Label, Pie, PieChart } from 'recharts'
 import MoneyText from '@/components/common/MoneyText'
@@ -23,6 +24,8 @@ function CategoryDonutWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={ChartPie}
+      tone="pink"
       title="카테고리 비중"
       description={`${formatPeriod(period)} 지출, 상위 5개 + 기타`}
       isStale={sharesQuery.isPlaceholderData}
@@ -41,8 +44,9 @@ function DonutChart({ shares }: { shares: CategoryShares }) {
 
   return (
     // 좁은 폭(모바일·반 칸)에서는 도넛 아래에 목록, 넓으면 옆에 목록
-    <div className="grid items-center gap-4 sm:grid-cols-[auto_1fr]">
-      <ChartContainer config={config} className="mx-auto aspect-square h-48">
+    <div className="@container min-w-0">
+      <div className="grid min-w-0 items-center gap-4 @lg:grid-cols-[auto_minmax(0,1fr)]">
+      <ChartContainer config={config} className="mx-auto aspect-square h-48 w-48">
         <PieChart accessibilityLayer>
           <MoneyTooltip config={config} />
           {/* innerRadius로 가운데를 비워 도넛을 만든다. paddingAngle: 조각 사이 틈(배경색이 보여서 조각이 구분된다).
@@ -74,18 +78,19 @@ function DonutChart({ shares }: { shares: CategoryShares }) {
       </ChartContainer>
 
       {/* 범례 겸 표: 색만으로 구분하지 않도록 이름·비율·금액을 글자로 함께 보여준다 */}
-      <ul className="flex flex-col gap-1.5 text-sm">
+      <ul className="flex min-w-0 flex-col text-sm">
         {chartData.map((item, i) => (
-          <li key={item.key} className="flex items-center gap-2">
+          <li key={item.key} className="flex min-w-0 items-center gap-2 border-b py-2 last:border-0">
             <span className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: seriesColor(i, item.categoryId === null) }} />
-            <span className="truncate">{item.name}</span>
+            <span className="min-w-0 break-words">{item.name}</span>
             <span className="ml-auto whitespace-nowrap tabular-nums">
-              <span className="text-muted-foreground">{formatRatio(item.ratio)}</span>
+              <span className="text-muted-foreground">{formatRatio(item.ratio, item.amount > 0)}</span>
               <MoneyText amount={item.amount} className="ml-2 font-medium" />
             </span>
           </li>
         ))}
       </ul>
+      </div>
     </div>
   )
 }

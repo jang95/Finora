@@ -1,3 +1,4 @@
+import { ChartColumn } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import MoneyText from '@/components/common/MoneyText'
@@ -41,6 +42,8 @@ function MonthlyTotalsWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={ChartColumn}
+      tone="blue"
       title="월별 수입·지출"
       description={period.unit === 'year' ? formatPeriod(period) : `${totals?.length ?? 6}개월 (선택한 기간이 끝나는 달까지)`}
       isStale={monthlyQuery.isPlaceholderData}
@@ -69,12 +72,12 @@ function MonthlyChart({ totals }: { totals: MonthlyTotal[] }) {
         {/* barSize: 막대 두께(px)를 고정한다. 고정하면 같은 달의 두 막대가 붙어서 가운데 정렬된다.
               (모바일 폭에서도 두 막대가 한 달 칸 안에 들어가도록 16으로 정함)
             barGap: 같은 달의 수입·지출 막대 사이 간격(px) */}
-        <BarChart data={chartData} barSize={16} barGap={2} accessibilityLayer>
+        <BarChart data={chartData} barSize={14} barGap={3} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} accessibilityLayer>
           {/* 가로 눈금선만. 세로선은 막대와 겹쳐 보기 어지럽다 */}
-          <CartesianGrid vertical={false} />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} />
+          <CartesianGrid vertical={false} strokeDasharray="3 4" />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={10} />
           {/* tickFormatter: 축 숫자 표시 방법. 3800000 → '380만' */}
-          <YAxis tickFormatter={formatMoneyCompact} tickLine={false} axisLine={false} width={48} />
+          <YAxis tickFormatter={formatMoneyCompact} tickLine={false} axisLine={false} tickMargin={8} width={48} />
           {/* 막대에 마우스를 올리면 그달 수입·지출 금액을 보여준다 */}
           {/* formatter: 툴팁의 한 줄(수입 또는 지출)을 직접 그린다. 기본 표시는 '원'이 없어서 MoneyText로 바꿨다.
                 formatter를 쓰면 기본 색 점이 빠지므로 색 점도 같이 그린다.
@@ -100,8 +103,8 @@ function MonthlyChart({ totals }: { totals: MonthlyTotal[] }) {
           {/* itemSorter={null}: 범례를 이름순(지출→수입)으로 정렬하지 않고 아래 <Bar> 순서(수입→지출) 그대로 둔다 */}
           <ChartLegend content={<ChartLegendContent />} itemSorter={null} />
           {/* radius: 막대 모서리 둥글기 [왼위, 오른위, 오른아래, 왼아래] */}
-          <Bar dataKey="income" fill="var(--color-income)" radius={[4, 4, 0, 0]} />
-          <Bar dataKey="expense" fill="var(--color-expense)" radius={[4, 4, 0, 0]} />
+          <Bar dataKey="income" fill="var(--color-income)" radius={[3, 3, 0, 0]} />
+          <Bar dataKey="expense" fill="var(--color-expense)" radius={[3, 3, 0, 0]} />
         </BarChart>
       </ChartContainer>
 
