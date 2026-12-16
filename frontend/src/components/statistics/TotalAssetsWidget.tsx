@@ -1,3 +1,4 @@
+import { Wallet } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Area, AreaChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from 'recharts'
 import MoneyText from '@/components/common/MoneyText'
@@ -28,6 +29,8 @@ function TotalAssetsWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={Wallet}
+      tone="primary"
       title="총자산 추이"
       description={`${period.unit === 'year' ? formatPeriod(period) : `${totals?.length ?? 6}개월`}, 가계부 기준 (월말 누적)`}
       isStale={monthlyQuery.isPlaceholderData}

@@ -1,3 +1,4 @@
+import { ChartPie } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Cell, Label, Pie, PieChart } from 'recharts'
 import MoneyText from '@/components/common/MoneyText'
@@ -23,6 +24,8 @@ function CategoryDonutWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={ChartPie}
+      tone="pink"
       title="카테고리 비중"
       description={`${formatPeriod(period)} 지출, 상위 5개 + 기타`}
       isStale={sharesQuery.isPlaceholderData}
@@ -81,7 +84,7 @@ function DonutChart({ shares }: { shares: CategoryShares }) {
             <span className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: seriesColor(i, item.categoryId === null) }} />
             <span className="min-w-0 break-words">{item.name}</span>
             <span className="ml-auto whitespace-nowrap tabular-nums">
-              <span className="text-muted-foreground">{formatRatio(item.ratio)}</span>
+              <span className="text-muted-foreground">{formatRatio(item.ratio, item.amount > 0)}</span>
               <MoneyText amount={item.amount} className="ml-2 font-medium" />
             </span>
           </li>

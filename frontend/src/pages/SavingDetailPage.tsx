@@ -37,6 +37,7 @@ import SavingEntryFormDialog from '@/components/saving/SavingEntryFormDialog'
 import SavingFormDialog from '@/components/saving/SavingFormDialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { TONE_CLASSES, type Tone } from '@/lib/tones'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/services/api'
 import {
@@ -415,22 +416,6 @@ function SavingHero({ saving, showPlan }: { saving: Saving; showPlan: boolean })
     </Card>
   )
 }
-
-// 타일 아이콘 배지 색. Tailwind는 빌드할 때 코드에 "통째로 적힌" 클래스 이름만 찾아서 만든다.
-// 그래서 `bg-${color}/15`처럼 조합하면 안 되고, 이렇게 완성된 이름을 표로 둔다.
-// chart-* 색은 색각 이상 검사를 거친 차트 팔레트라 서로 잘 구분된다 (design-system.md)
-const TONE_CLASSES = {
-  blue: 'bg-chart-1/15 text-chart-1',
-  orange: 'bg-chart-2/15 text-chart-2',
-  green: 'bg-chart-3/15 text-chart-3',
-  yellow: 'bg-chart-4/15 text-chart-4',
-  pink: 'bg-chart-5/15 text-chart-5',
-  income: 'bg-income/10 text-income',
-  expense: 'bg-expense/10 text-expense',
-  primary: 'bg-primary/10 text-primary',
-} as const
-// keyof typeof TONE_CLASSES: 위 표의 키 이름들('blue' | 'orange' | ...)만 받는 타입을 자동으로 만든다
-type Tone = keyof typeof TONE_CLASSES
 
 // 계산 결과 타일 묶음 (Bento 격자). 값은 모두 Backend decimal 계산 결과 (표시만 한다)
 function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan: boolean; showDates: boolean }) {

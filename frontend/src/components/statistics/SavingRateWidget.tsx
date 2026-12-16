@@ -1,3 +1,4 @@
+import { PiggyBank } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { CartesianGrid, Line, LineChart, ReferenceLine, XAxis, YAxis } from 'recharts'
 import WidgetCard from '@/components/statistics/WidgetCard'
@@ -25,6 +26,8 @@ function SavingRateWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={PiggyBank}
+      tone="green"
       title="저축률 추이"
       description={period.unit === 'year' ? formatPeriod(period) : `${totals?.length ?? 6}개월, (수입 − 지출) ÷ 수입`}
       isStale={monthlyQuery.isPlaceholderData}

@@ -1,3 +1,4 @@
+import { ChartColumnStacked } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import MoneyText from '@/components/common/MoneyText'
@@ -24,6 +25,8 @@ function CategoryMonthlyWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={ChartColumnStacked}
+      tone="pink"
       title="상위 카테고리 월별 추이"
       description={period.unit === 'year' ? formatPeriod(period) : `${data?.months.length ?? 6}개월, 대분류 상위 5개 + 기타`}
       isStale={monthlyQuery.isPlaceholderData}

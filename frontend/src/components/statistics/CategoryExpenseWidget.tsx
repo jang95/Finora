@@ -1,5 +1,6 @@
 import { Fragment, useState } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Layers } from 'lucide-react'
+import { seriesColor } from '@/components/statistics/categorySeries'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import MoneyText from '@/components/common/MoneyText'
 import WidgetCard from '@/components/statistics/WidgetCard'
@@ -36,6 +37,8 @@ function CategoryExpenseWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={Layers}
+      tone="orange"
       title="카테고리별 지출"
       description={`${formatPeriod(period)} 지출 비중`}
       isStale={categoryQuery.isPlaceholderData}
@@ -71,7 +74,8 @@ function CategoryExpenseWidget({ period }: WidgetProps) {
         <p className="text-muted-foreground">지출 내역이 없습니다.</p>
       ) : (
         <ul className="flex flex-col gap-2">
-          {expenses?.map((c) => (
+          {/* index: 금액 순위(0부터). 막대 색을 정하는 데 쓴다 */}
+          {expenses?.map((c, index) => (
             // 같은 카테고리 Id가 "대중교통"(하위 묶음)과 "대중교통 (세부 없음)"(직접 기록)으로 두 번 나올 수 있어서 key에 구분을 넣는다
             <li key={`${c.categoryId}-${c.isDirect}`}>
               {c.hasChildren ? (
@@ -82,11 +86,11 @@ function CategoryExpenseWidget({ period }: WidgetProps) {
                   className="w-full rounded-md p-2 text-left hover:bg-muted"
                   onClick={() => setDrillPath([...drillPath, { id: c.categoryId, name: c.categoryName }])}
                 >
-                  <CategoryExpenseBar expense={c} />
+                  <CategoryExpenseBar expense={c} index={index} />
                 </button>
               ) : (
                 <div className="p-2">
-                  <CategoryExpenseBar expense={c} />
+                  <CategoryExpenseBar expense={c} index={index} />
                 </div>
               )}
             </li>
@@ -97,12 +101,16 @@ function CategoryExpenseWidget({ period }: WidgetProps) {
   )
 }
 
-// 카테고리 한 줄: 이름 · 금액 · 비율 + 비율 막대
-function CategoryExpenseBar({ expense: c }: { expense: CategoryExpense }) {
+// 카테고리 한 줄: 색 점 · 이름 · 금액 · 비율 + 비율 막대.
+// 색은 금액 순위대로 chart-1~5, 6위부터는 회색 — 카테고리 비중 도넛(상위 5개 + 기타)과 같은 규칙이라
+// 같은 기간이면 두 위젯에서 같은 카테고리가 같은 색이 된다 (categorySeries.ts의 seriesColor)
+function CategoryExpenseBar({ expense: c, index }: { expense: CategoryExpense; index: number }) {
+  const color = seriesColor(index, index >= 5)
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-4 text-sm">
-        <span className="flex items-center gap-1 font-medium">
+        <span className="flex items-center gap-1.5 font-medium">
+          <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
           {c.categoryName}
           {c.isDirect && <span className="font-normal text-muted-foreground">(세부 없음)</span>}
           {/* 펼칠 수 있다는 표시 */}
@@ -111,13 +119,13 @@ function CategoryExpenseBar({ expense: c }: { expense: CategoryExpense }) {
         {/* whitespace-nowrap: 금액이 아주 길어도 비율이 다음 줄로 내려가지 않게 한다 */}
         <span className="whitespace-nowrap tabular-nums">
           <MoneyText amount={c.amount} className="font-semibold" />
-          <span className="ml-2 text-muted-foreground">{formatRatio(c.ratio)}</span>
+          <span className="ml-2 text-muted-foreground">{formatRatio(c.ratio, c.amount > 0)}</span>
         </span>
       </div>
       {/* 비율 막대. 바깥(회색)이 100%, 안쪽 막대 폭이 비율이다.
           폭은 데이터마다 달라서 Tailwind 클래스로 미리 만들 수 없으므로 style로 지정한다 */}
-      <div className="h-2 rounded-full bg-muted">
-        <div className="h-full rounded-full bg-chart-expense" style={{ width: `${c.ratio}%` }} />
+      <div className="h-2.5 rounded-full bg-muted">
+        <div className="h-full rounded-full" style={{ width: `${c.ratio}%`, backgroundColor: color }} />
       </div>
     </div>
   )

@@ -1,3 +1,4 @@
+import { ChartColumn } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import MoneyText from '@/components/common/MoneyText'
@@ -41,6 +42,8 @@ function MonthlyTotalsWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={ChartColumn}
+      tone="blue"
       title="월별 수입·지출"
       description={period.unit === 'year' ? formatPeriod(period) : `${totals?.length ?? 6}개월 (선택한 기간이 끝나는 달까지)`}
       isStale={monthlyQuery.isPlaceholderData}

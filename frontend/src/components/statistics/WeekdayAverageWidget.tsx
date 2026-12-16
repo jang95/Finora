@@ -1,3 +1,4 @@
+import { CalendarDays } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import MoneyText from '@/components/common/MoneyText'
@@ -36,6 +37,8 @@ function WeekdayAverageWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={CalendarDays}
+      tone="blue"
       title="요일별 평균 지출"
       description={`${formatPeriod(period)}, 하루 평균`}
       isStale={weekdayQuery.isPlaceholderData}

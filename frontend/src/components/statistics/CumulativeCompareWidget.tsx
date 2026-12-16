@@ -1,3 +1,4 @@
+import { GitCompareArrows } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
 import MoneyText from '@/components/common/MoneyText'
@@ -13,7 +14,9 @@ import { formatPeriod, shiftPeriod } from '@/utils/period'
 // 이번 기간은 지출색, 이전 기간은 회색(비교 기준이라 눈에 덜 띄게). 회색은 테마의 chart-2 토큰
 const chartConfig = {
   current: { label: '이번 기간', color: 'var(--chart-expense)' },
-  previous: { label: '이전 기간', color: 'var(--chart-2)' },
+  // 이전 기간은 회색 점선: 비교 기준선이라 눈에 덜 띄게 두고, 빨강(이번 기간)과 색·선 모양 둘 다 다르게 한다.
+  //   (주황 chart-2였을 때 다크 모드에서 빨강과 너무 비슷했다)
+  previous: { label: '이전 기간', color: 'var(--muted-foreground)' },
 } satisfies ChartConfig
 
 // 위젯 ⑤ 이전 기간 누적 비교: 기간 첫날부터의 지출 누적을 이번 기간·이전 기간 두 선으로.
@@ -40,6 +43,8 @@ function CumulativeCompareWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={GitCompareArrows}
+      tone="yellow"
       title="이전 기간 누적 비교"
       description={`${formatPeriod(period)} vs ${formatPeriod(previous)}`}
       isStale={currentQuery.isPlaceholderData || previousQuery.isPlaceholderData}

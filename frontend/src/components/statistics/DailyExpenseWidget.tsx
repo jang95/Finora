@@ -1,3 +1,4 @@
+import { Activity } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import MoneyText from '@/components/common/MoneyText'
@@ -34,6 +35,8 @@ function DailyExpenseWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={Activity}
+      tone="expense"
       title="일별 지출 추이"
       description={formatPeriod(period)}
       isStale={dailyQuery.isPlaceholderData}

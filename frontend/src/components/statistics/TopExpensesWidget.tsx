@@ -1,3 +1,4 @@
+import { Flame } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import WidgetCard from '@/components/statistics/WidgetCard'
 import type { WidgetProps } from '@/components/statistics/widgets'
@@ -17,6 +18,8 @@ function TopExpensesWidget({ period }: WidgetProps) {
 
   return (
     <WidgetCard
+      icon={Flame}
+      tone="orange"
       title={`큰 지출 TOP ${TOP_EXPENSE_COUNT}`}
       description={formatPeriod(period)}
       isStale={topQuery.isPlaceholderData}
