@@ -74,6 +74,9 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
         // 거래가 있는 계좌를 지우면 그 거래가 어느 계좌 것이었는지 사라진다. 대신 사용 안 함으로 바꾸게 한다
         if (await db.Transactions.AnyAsync(t => t.AccountId == id, cancellationToken))
             return ServiceResult<bool>.Conflict("거래가 있는 계좌는 삭제할 수 없습니다. 더 이상 사용하지 않는 계좌로 바꾸세요.");
+        // 주식 종목도 같다 (DB도 NoAction으로 막는다, 결정 D31)
+        if (await db.Stocks.AnyAsync(s => s.AccountId == id, cancellationToken))
+            return ServiceResult<bool>.Conflict("주식 종목이 있는 계좌는 삭제할 수 없습니다. 더 이상 사용하지 않는 계좌로 바꾸세요.");
 
         db.Accounts.Remove(account);
         await db.SaveChangesAsync(cancellationToken);
@@ -135,6 +138,11 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
         if (Math.Abs(opening) > TransactionService.MaxAmount) return (nameof(request.OpeningBalance), "금액이 너무 큽니다.");
         if (opening != decimal.Round(opening, 2))
             return (nameof(request.OpeningBalance), "금액은 소수 둘째 자리까지 입력할 수 있습니다.");
+
+        // 종목이 담긴 계좌를 은행·현금으로 바꾸면 "증권 계좌에만 종목" 규칙이 깨진다 (결정 D31)
+        if (exceptId is { } id && request.Type != AccountType.Brokerage
+            && await db.Stocks.AnyAsync(s => s.AccountId == id, cancellationToken))
+            return (nameof(request.Type), "주식 종목이 있는 계좌는 증권 계좌로 두어야 합니다.");
 
         if (request.OpeningDate!.Value > KoreaTime.Today(time))
             return (nameof(request.OpeningDate), "기준일은 오늘까지 선택할 수 있습니다.");

@@ -1,11 +1,14 @@
 namespace Finora.Api.Data.Entities;
 
 // 계좌 종류 (결정 D30). 예금·적금은 저금(Saving)에서 관리하므로 여기에 없다 (같은 돈을 두 번 적지 않게)
+// Brokerage(증권): 주식 종목을 담는 계좌 (결정 D31). 잔액 = 예수금(주식을 사고 남은 현금)
+// DB에는 이름 문자열로 저장하므로(FinoraDbContext의 HasConversion<string>) 새 값을 끝에 더해도 Migration이 필요 없다
 public enum AccountType
 {
     Cash,
     Bank,
     Other,
+    Brokerage,
 }
 
 // 계좌 하나: 은행 통장, 현금 지갑 등 (계획서 8장 Accounts, 결정 D30). 사용자 소유 테이블 → Global Query Filter 적용

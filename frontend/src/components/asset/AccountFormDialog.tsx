@@ -27,7 +27,7 @@ import { Label } from '@/components/ui/label'
 import { ACCOUNT_TYPE_LABELS, type Account, type AccountInput, type AccountType } from '@/types/asset'
 import { getToday } from '@/utils/yearMonth'
 
-const TYPE_OPTIONS: AccountType[] = ['Bank', 'Cash', 'Other']
+const TYPE_OPTIONS: AccountType[] = ['Bank', 'Cash', 'Brokerage', 'Other']
 
 interface AccountFormProps {
   account: Account | null // 수정할 계좌. null이면 새로 등록
@@ -100,7 +100,7 @@ function AccountForm({ account, onSubmit, onDelete, onCancel }: AccountFormProps
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       {/* 종류 선택. role="group" + aria-label: 화면낭독기에 "계좌 종류" 묶음이라고 알린다 */}
-      <div role="group" aria-label="계좌 종류" className="grid grid-cols-3 gap-2">
+      <div role="group" aria-label="계좌 종류" className="grid grid-cols-4 gap-2">
         {TYPE_OPTIONS.map((option) => {
           const Icon = ACCOUNT_TYPE_STYLES[option].icon
           return (

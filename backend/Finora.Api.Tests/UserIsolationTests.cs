@@ -398,6 +398,28 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
         Assert.Equal(70000m, summaryA.GetProperty("netSaved").GetDecimal());
     }
 
+    [Fact]
+    public async Task Stocks_OtherUserCannotSeeChangeDeleteOrUseAccount()
+    {
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        var accountBody = new { name = "증권 계좌", type = "Brokerage", openingBalance = 0, openingDate = "2026-01-01" };
+        var accountResponse = await clientA.PostAsJsonAsync("/api/accounts", accountBody);
+        var accountA = (await accountResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var stockBody = new { accountId = accountA, name = "가짜전자" };
+        var stockResponse = await clientA.PostAsJsonAsync("/api/stocks", stockBody);
+        Assert.Equal(HttpStatusCode.Created, stockResponse.StatusCode);
+        var stockA = (await stockResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+
+        Assert.Equal(0, (await clientB.GetFromJsonAsync<JsonElement>("/api/stocks")).GetArrayLength());
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PutAsJsonAsync($"/api/stocks/{stockA}", stockBody)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/stocks/{stockA}")).StatusCode);
+        // A의 증권 계좌에 B가 종목을 만들 수 없다 (없는 계좌처럼 400)
+        Assert.Equal(HttpStatusCode.BadRequest, (await clientB.PostAsJsonAsync("/api/stocks", stockBody)).StatusCode);
+
+        Assert.Equal(1, (await clientA.GetFromJsonAsync<JsonElement>("/api/stocks")).GetArrayLength());
+    }
+
     // ---- 테스트 도우미 ----
 
     // 자유저금 하나를 만들고 Id를 돌려준다 (가짜 데이터)

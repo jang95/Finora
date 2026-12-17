@@ -1,12 +1,14 @@
 // 계좌(자산). Backend의 AccountDtos와 모양을 맞춘다 (결정 D30)
 // 예금·적금은 여기에 없다. 저금(types/saving.ts)에서 관리한다 (같은 돈을 두 번 적지 않게)
-export type AccountType = 'Bank' | 'Cash' | 'Other'
+// Brokerage(증권): 주식 종목을 담는 계좌. 잔액은 예수금 (결정 D31)
+export type AccountType = 'Bank' | 'Cash' | 'Brokerage' | 'Other'
 
 // 계좌 종류 → 화면 표시 이름.
 // Record<키 타입, 값 타입>: 키가 정해진 객체 타입. AccountType을 모두 적지 않으면 에러가 나서 빠뜨릴 수 없다.
 export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
   Bank: '은행',
   Cash: '현금',
+  Brokerage: '증권',
   Other: '기타',
 }
 

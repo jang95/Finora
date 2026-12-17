@@ -20,6 +20,8 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
     public DbSet<Saving> Savings => Set<Saving>();
     public DbSet<SavingEntry> SavingEntries => Set<SavingEntry>();
     public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<Stock> Stocks => Set<Stock>();
+    public DbSet<StockTrade> StockTrades => Set<StockTrade>();
     public DbSet<DashboardLayout> DashboardLayouts => Set<DashboardLayout>();
 
     // Global Query Filter에서 쓰는 현재 사용자 Id.
@@ -169,6 +171,57 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
             e.HasOne<FinoraUser>()
                 .WithMany()
                 .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            e.HasQueryFilter(x => x.UserId == CurrentUserId);
+        });
+
+        // 주식 종목 (결정 D31)
+        modelBuilder.Entity<Stock>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(50);
+            e.Property(x => x.Symbol).HasMaxLength(20);
+            // 주식 단가는 numeric(18,6) (계획서 8장 공통 규칙). 해외 주식은 소수 넷째 자리 가격도 있다
+            e.Property(x => x.CurrentPrice).HasPrecision(18, 6);
+            // numeric(6,4): 0.0150%처럼 소수 넷째 자리까지 (최대 99.9999)
+            e.Property(x => x.FeeRate).HasPrecision(6, 4);
+            e.Property(x => x.SellTaxRate).HasPrecision(6, 4);
+            // 같은 증권 계좌 안에서 종목 이름은 하나만 (다른 계좌에는 같은 종목이 또 있을 수 있다)
+            e.HasIndex(x => new { x.UserId, x.AccountId, x.Name }).IsUnique();
+            e.HasOne<FinoraUser>()
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+            // 종목이 있는 계좌는 지울 수 없다 (AccountService가 먼저 확인하고 DB가 최종으로 막는다. NoAction 이유는 Transaction → Category 설명 참고)
+            e.HasOne(x => x.Account)
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.NoAction);
+
+            e.HasQueryFilter(x => x.UserId == CurrentUserId);
+        });
+
+        // 주식 거래: 매수 / 매도 / 배당 (결정 D31)
+        modelBuilder.Entity<StockTrade>(e =>
+        {
+            e.Property(x => x.Type).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Quantity).HasPrecision(18, 6);
+            e.Property(x => x.Price).HasPrecision(18, 6);
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.Fee).HasPrecision(18, 2);
+            e.Property(x => x.Tax).HasPrecision(18, 2);
+            e.Property(x => x.Memo).HasMaxLength(100);
+            // 종목 하나의 거래를 모아 계산하므로 StockId로 찾는다. 기간 조회(통계)용으로 (UserId, Date)도 둔다
+            e.HasIndex(x => x.StockId);
+            e.HasIndex(x => new { x.UserId, x.Date });
+            e.HasOne<FinoraUser>()
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+            // 종목을 지우면 그 거래내역도 함께 지운다 (저금 → 저금 기록과 같음. 화면에서 한 번 더 묻는다)
+            e.HasOne<Stock>()
+                .WithMany()
+                .HasForeignKey(x => x.StockId)
                 .OnDelete(DeleteBehavior.Cascade);
 
             e.HasQueryFilter(x => x.UserId == CurrentUserId);

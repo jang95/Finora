@@ -1,4 +1,4 @@
-import { Banknote, Landmark, Shapes, type LucideIcon } from 'lucide-react'
+import { Banknote, Landmark, Shapes, TrendingUp, type LucideIcon } from 'lucide-react'
 import type { Tone } from '@/lib/tones'
 import type { AccountType } from '@/types/asset'
 
@@ -7,5 +7,6 @@ import type { AccountType } from '@/types/asset'
 export const ACCOUNT_TYPE_STYLES: Record<AccountType, { icon: LucideIcon; tone: Tone }> = {
   Bank: { icon: Landmark, tone: 'blue' },
   Cash: { icon: Banknote, tone: 'green' },
+  Brokerage: { icon: TrendingUp, tone: 'pink' },
   Other: { icon: Shapes, tone: 'yellow' },
 }
