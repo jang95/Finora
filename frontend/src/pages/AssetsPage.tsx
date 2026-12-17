@@ -18,6 +18,7 @@ import {
   getAssetSummary,
   updateAccount,
 } from '@/services/assetService'
+import { transactionsQueryKey } from '@/services/transactionService'
 import type { Account, AccountInput } from '@/types/asset'
 
 // 자산 화면 (결정 D30): 총자산 = 계좌 합계 + 저금 합계, 계좌 목록, 등록·수정 팝업
@@ -42,7 +43,11 @@ function AssetsPage() {
   // 실패하면 service가 던진 ApiError가 폼까지 올라가 팝업 안에 문구로 보인다.
   async function closeAndRefresh() {
     setIsFormOpen(false)
-    await queryClient.invalidateQueries({ queryKey: accountsQueryKey })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: accountsQueryKey }),
+      // 거래 목록에 계좌 이름이 보이므로, 이름을 바꾸면 거래 데이터도 다시 불러와야 한다
+      queryClient.invalidateQueries({ queryKey: transactionsQueryKey }),
+    ])
   }
 
   async function handleSubmit(input: AccountInput) {

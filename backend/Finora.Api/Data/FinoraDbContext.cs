@@ -91,6 +91,11 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
                 .WithMany()
                 .HasForeignKey(x => x.CategoryId)
                 .OnDelete(DeleteBehavior.NoAction);
+            // 거래가 있는 계좌도 같은 이유로 지울 수 없다 (AccountService가 먼저 확인하고, DB가 최종으로 막는다)
+            e.HasOne(x => x.Account)
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.NoAction);
 
             e.HasQueryFilter(x => x.UserId == CurrentUserId);
         });

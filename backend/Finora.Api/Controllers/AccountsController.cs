@@ -36,11 +36,13 @@ public class AccountsController(AccountService accounts) : ControllerBase
         return result.Value!;
     }
 
-    // DELETE /api/accounts/{id} — 삭제. 204
+    // DELETE /api/accounts/{id} — 삭제. 204. 거래가 있으면 409
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken)
     {
         var result = await accounts.DeleteAsync(id, cancellationToken);
-        return result.IsNotFound ? NotFound() : NoContent();
+        if (result.IsNotFound) return NotFound();
+        if (result.ConflictMessage is not null) return Problem(detail: result.ConflictMessage, statusCode: StatusCodes.Status409Conflict);
+        return NoContent();
     }
 }

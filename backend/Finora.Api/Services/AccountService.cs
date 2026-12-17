@@ -20,10 +20,9 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
     // 총자산 = 계좌 합계 + 저금 합계 (결정 D30). 화면에서 더하지 않고 여기서 decimal로 계산한다 (결정 D4)
     public async Task<AssetSummaryResponse> GetSummaryAsync(CancellationToken cancellationToken)
     {
-        // SumAsync: SQL의 SUM. 계좌가 하나도 없으면 0.
-        // ToResponses(...)로 응답 객체를 만든 뒤에는 EF Core가 SUM을 SQL로 바꾸지 못해서(실행 오류) 엔티티의 컬럼을 바로 더한다.
-        // 거래를 연결하면 ToResponses의 잔액 식과 함께 바꾼다
-        var accountTotal = await db.Accounts.SumAsync(a => a.OpeningBalance, cancellationToken);
+        // 계좌별 잔액은 DB가 계산하고, 몇 개 안 되는 계좌 합계만 C#에서 더한다. 잔액 식을 ToResponses 한 곳에만 두려는 것이다.
+        // (ToResponses 뒤에 SumAsync를 붙이면 EF Core가 SQL로 바꾸지 못해 실행 오류가 난다)
+        var accountTotal = (await GetAllAsync(cancellationToken)).Sum(a => a.Balance);
 
         // SavingService.GetSummaryAsync의 totalBalance와 같은 식 (출금만 빼고 나머지 기록은 더한다)
         var today = KoreaTime.Today(time);
@@ -72,6 +71,10 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
         var account = await db.Accounts.FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
         if (account is null) return ServiceResult<bool>.NotFound();
 
+        // 거래가 있는 계좌를 지우면 그 거래가 어느 계좌 것이었는지 사라진다. 대신 사용 안 함으로 바꾸게 한다
+        if (await db.Transactions.AnyAsync(t => t.AccountId == id, cancellationToken))
+            return ServiceResult<bool>.Conflict("거래가 있는 계좌는 삭제할 수 없습니다. 더 이상 사용하지 않는 계좌로 바꾸세요.");
+
         db.Accounts.Remove(account);
         await db.SaveChangesAsync(cancellationToken);
         return ServiceResult<bool>.Ok(true);
@@ -79,10 +82,19 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
 
     // ---- 내부 도우미 ----
 
-    // 계좌 → 응답. 거래에 계좌를 연결하면(다음 단계) Balance에 기준일부터의 거래 합계를 더한다. 지금은 기준 금액이 곧 잔액이다
-    private static IQueryable<AccountResponse> ToResponses(IQueryable<Account> accounts) =>
-        accounts.Select(a => new AccountResponse(
-            a.Id, a.Name, a.Type, a.OpeningBalance, a.OpeningDate, a.IsActive, a.OpeningBalance));
+    // 계좌 → 응답. 잔액 = 기준 금액 + 기준일부터 오늘까지 이 계좌에 연결된 거래(수입은 더하고 지출은 뺀다) (결정 D30)
+    // - 기준일보다 앞선 거래: 이미 기준 금액에 들어 있다고 본다
+    // - 내일 이후로 적은 거래: 아직 일어나지 않았으므로 그날이 되면 반영된다
+    // Select 안의 db.Transactions...Sum은 계좌마다 쿼리를 따로 보내지 않고 SQL 하나의 서브쿼리(안쪽 SELECT)가 된다. 거래가 없으면 0
+    private IQueryable<AccountResponse> ToResponses(IQueryable<Account> accounts)
+    {
+        var today = KoreaTime.Today(time);
+        return accounts.Select(a => new AccountResponse(
+            a.Id, a.Name, a.Type, a.OpeningBalance, a.OpeningDate, a.IsActive,
+            a.OpeningBalance + db.Transactions
+                .Where(t => t.AccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= today)
+                .Sum(t => t.Type == TransactionType.Income ? t.Amount : -t.Amount)));
+    }
 
     private Task<AccountResponse> GetResponseAsync(int id, CancellationToken cancellationToken) =>
         ToResponses(db.Accounts.Where(a => a.Id == id)).SingleAsync(cancellationToken);

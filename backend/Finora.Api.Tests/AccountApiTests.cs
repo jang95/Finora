@@ -123,6 +123,117 @@ public class AccountApiTests(PostgresApiFactory factory) : IClassFixture<Postgre
         Assert.Equal(new SummaryDto(750000, 170000, 920000), await client.GetFromJsonAsync<SummaryDto>("/api/accounts/summary"));
     }
 
+    // ---- 거래 연결과 잔액 (Phase 8 완료 기준: "거래를 등록·수정·삭제하면 계좌 잔액이 맞게 바뀜") ----
+
+    private record TransactionDto(int Id, decimal Amount, int? AccountId, string? AccountName);
+
+    [Fact]
+    public async Task Balance_FollowsTransactionCreateUpdateDelete()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var bank = (await CreateAsync(client, Body(name: "통장", openingBalance: 100000))).Id;
+        var wallet = (await CreateAsync(client, Body(name: "지갑", type: "Cash", openingBalance: 5000))).Id;
+
+        await AddTransactionAsync(client, "Income", 30000.5m, bank);
+        var expense = await AddTransactionAsync(client, "Expense", 12000, bank);
+        Assert.Equal("통장", expense.AccountName);
+        Assert.Equal((118000.5m, 5000m), await BalancesAsync(client, bank, wallet));
+
+        // 금액과 계좌를 바꾸면 옛 계좌에서는 빠지고 새 계좌에 반영된다
+        (await client.PutAsJsonAsync($"/api/transactions/{expense.Id}", await TransactionBodyAsync(client, "Expense", 2000, wallet))).EnsureSuccessStatusCode();
+        Assert.Equal((130000.5m, 3000m), await BalancesAsync(client, bank, wallet));
+
+        // 계좌를 비우면 어느 계좌에도 반영되지 않는다
+        (await client.PutAsJsonAsync($"/api/transactions/{expense.Id}", await TransactionBodyAsync(client, "Expense", 2000, null))).EnsureSuccessStatusCode();
+        Assert.Equal((130000.5m, 5000m), await BalancesAsync(client, bank, wallet));
+
+        var another = await AddTransactionAsync(client, "Expense", 1000, bank);
+        Assert.Equal((129000.5m, 5000m), await BalancesAsync(client, bank, wallet));
+        (await client.DeleteAsync($"/api/transactions/{another.Id}")).EnsureSuccessStatusCode();
+        Assert.Equal((130000.5m, 5000m), await BalancesAsync(client, bank, wallet));
+
+        // 총자산의 계좌 합계도 같은 잔액을 쓴다
+        Assert.Equal(135000.5m, (await client.GetFromJsonAsync<SummaryDto>("/api/accounts/summary"))!.AccountTotal);
+    }
+
+    [Fact]
+    public async Task Balance_CountsOnlyFromOpeningDateToToday()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var id = (await CreateAsync(client, Body(openingBalance: 100000, openingDate: "2026-03-10"))).Id;
+
+        await AddTransactionAsync(client, "Expense", 1, id, "2026-03-09"); // 기준일 전날: 빠짐
+        await AddTransactionAsync(client, "Expense", 20, id, "2026-03-10"); // 기준일 당일: 포함
+        // 한국 날짜와 하루 차이가 나도 미래가 되도록 3일 뒤
+        await AddTransactionAsync(client, "Expense", 300, id, DateTime.UtcNow.AddDays(3).ToString("yyyy-MM-dd"));
+
+        Assert.Equal(99980m, Assert.Single(await ListAsync(client)).Balance);
+    }
+
+    [Fact]
+    public async Task Delete_WithTransactions_Returns409()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var id = (await CreateAsync(client, Body())).Id;
+        var transaction = await AddTransactionAsync(client, "Expense", 1000, id);
+
+        Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"/api/accounts/{id}")).StatusCode);
+
+        (await client.DeleteAsync($"/api/transactions/{transaction.Id}")).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/accounts/{id}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Transaction_CannotUseInactiveAccountButKeepsExistingLink()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var id = (await CreateAsync(client, Body(openingBalance: 10000))).Id;
+        var linked = await AddTransactionAsync(client, "Expense", 1000, id);
+        (await client.PutAsJsonAsync($"/api/accounts/{id}", Body(openingBalance: 10000, isActive: false))).EnsureSuccessStatusCode();
+
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync("/api/transactions", await TransactionBodyAsync(client, "Expense", 1, id)), "accountId");
+        // 이미 연결된 거래는 계좌를 그대로 두고 금액을 고칠 수 있다
+        (await client.PutAsJsonAsync($"/api/transactions/{linked.Id}", await TransactionBodyAsync(client, "Expense", 4000, id))).EnsureSuccessStatusCode();
+        Assert.Equal(6000m, Assert.Single(await ListAsync(client)).Balance);
+    }
+
+    [Fact]
+    public async Task Transaction_SavingInterestCannotBeLinked()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var accountId = (await CreateAsync(client, Body())).Id;
+        var saving = await client.PostAsJsonAsync("/api/savings", new { name = "비상금", kind = "Free", startDate = "2026-01-01", openingAmount = 100000 });
+        var savingId = (await saving.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        (await client.PostAsJsonAsync($"/api/savings/{savingId}/entries", new { date = "2026-03-15", type = "Interest", amount = 500 })).EnsureSuccessStatusCode();
+        var ledger = await client.GetFromJsonAsync<JsonElement>("/api/transactions/monthly?year=2026&month=3");
+        var interestId = ledger.GetProperty("days")[0].GetProperty("transactions")[0].GetProperty("id").GetInt32();
+
+        var response = await client.PutAsJsonAsync($"/api/transactions/{interestId}", await TransactionBodyAsync(client, "Income", 500, accountId, "2026-03-15"));
+
+        await AssertFieldErrorAsync(response, "accountId");
+    }
+
+    private static async Task<object> TransactionBodyAsync(HttpClient client, string type, decimal amount, int? accountId, string date = "2026-03-15")
+    {
+        var categories = await client.GetFromJsonAsync<JsonElement>("/api/categories");
+        var categoryId = categories.EnumerateArray().First(c => c.GetProperty("type").GetString() == type).GetProperty("id").GetInt32();
+        return new { date, type, categoryId, amount, accountId };
+    }
+
+    private static async Task<TransactionDto> AddTransactionAsync(HttpClient client, string type, decimal amount, int? accountId, string date = "2026-03-15")
+    {
+        var response = await client.PostAsJsonAsync("/api/transactions", await TransactionBodyAsync(client, type, amount, accountId, date));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<TransactionDto>())!;
+    }
+
+    // 두 계좌의 잔액을 튜플로. 튜플은 값으로 비교되어 Assert.Equal 한 번에 확인할 수 있다
+    private static async Task<(decimal, decimal)> BalancesAsync(HttpClient client, int first, int second)
+    {
+        var accounts = await ListAsync(client);
+        return (accounts.Single(a => a.Id == first).Balance, accounts.Single(a => a.Id == second).Balance);
+    }
+
     private static async Task<AccountDto> CreateAsync(HttpClient client, object body)
     {
         var response = await client.PostAsJsonAsync("/api/accounts", body);

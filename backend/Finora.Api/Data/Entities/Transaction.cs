@@ -10,7 +10,7 @@ public enum TransactionType
 }
 
 // 가계부 거래 한 건 (계획서 8장 Transactions). 사용자 소유 테이블 → Global Query Filter 적용 (FinoraDbContext)
-// 계좌(AccountId)·받는 계좌(ToAccountId)는 Phase 8에서 선택 컬럼으로 추가한다. 그전 거래는 "계좌 미지정"으로 남는다. (결정 D16)
+// 받는 계좌(ToAccountId)는 이체를 만들 때 추가한다.
 public class Transaction
 {
     public int Id { get; set; }
@@ -27,6 +27,11 @@ public class Transaction
 
     // 탐색 속성(navigation): 조회할 때 t.Category.Name처럼 연결된 카테고리를 따라갈 수 있다. EF Core가 JOIN으로 바꿔 준다.
     public Category? Category { get; set; }
+
+    // 어느 계좌에서 나갔는지/들어왔는지 (선택). 비어 있으면 "계좌 미지정"이고 어느 계좌의 잔액에도 반영되지 않는다 (결정 D16, D30)
+    public int? AccountId { get; set; }
+
+    public Account? Account { get; set; }
 
     // 금액은 항상 양수. 수입/지출 구분은 Type으로 한다. decimal → PostgreSQL numeric(18,2) (결정 D4, 계획서 8장)
     public decimal Amount { get; set; }

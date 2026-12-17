@@ -9,7 +9,6 @@ import LedgerSummary from '@/components/transaction/LedgerSummary'
 import MonthlyBalanceTable from '@/components/transaction/MonthlyBalanceTable'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { FEATURES } from '@/config/features'
 import { accountsQueryKey, getAccounts } from '@/services/assetService'
 import { categoriesQueryKey, getCategories } from '@/services/categoryService'
 import {
@@ -56,8 +55,8 @@ function TransactionsPage() {
   })
   // 입력 창의 카테고리 목록. 설정 화면과 같은 이름표라 캐시를 함께 쓴다 (설정에서 바꾸면 여기도 바뀐다)
   const { data: categories = [] } = useQuery({ queryKey: categoriesQueryKey, queryFn: getCategories })
-  // 계좌 목록은 거래에 계좌 연결 기능이 켜졌을 때만 (결정 D16)
-  const { data: accounts = [] } = useQuery({ queryKey: accountsQueryKey, queryFn: getAccounts, enabled: FEATURES.accountLinks })
+  // 입력 창의 계좌 목록. 자산 화면과 같은 이름표라 캐시를 함께 쓴다
+  const { data: accounts = [] } = useQuery({ queryKey: accountsQueryKey, queryFn: getAccounts })
   const queryClient = useQueryClient()
 
   const ledger = monthlyQuery.data
@@ -100,7 +99,12 @@ function TransactionsPage() {
 
   // 거래가 바뀌면 월별·연간 데이터가 모두 낡은 것이 된다. 'transactions'로 시작하는 이름표를 한 번에 invalidate한다.
   async function refreshLedger() {
-    await queryClient.invalidateQueries({ queryKey: transactionsQueryKey })
+    // 계좌에 연결된 거래면 그 계좌 잔액도 바뀌므로 자산 데이터도 낡은 것으로 표시한다.
+    // [Promise.all] 여러 작업을 동시에 시작하고 모두 끝날 때까지 기다린다 (C#의 Task.WhenAll)
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: transactionsQueryKey }),
+      queryClient.invalidateQueries({ queryKey: accountsQueryKey }),
+    ])
   }
 
   // 실패하면 service가 ApiError를 던지고, 입력 창(TransactionFormDialog)이 받아서 문구를 보여준다. 팝업은 닫지 않는다.

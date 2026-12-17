@@ -27,7 +27,7 @@ import type { Account } from '@/types/asset'
 import type { Category } from '@/types/category'
 import type { NewTransaction, Transaction, TransactionType } from '@/types/transaction'
 import { flattenCategoryTree, getCategoryPath } from '@/utils/categoryTree'
-import { formatAmount } from '@/utils/format'
+import { formatAmount, formatFullDate } from '@/utils/format'
 import { getToday } from '@/utils/yearMonth'
 
 // 종류 선택 버튼 목록. 배열로 두고 map으로 그리면 버튼 3개를 같은 코드로 만들 수 있다.
@@ -39,8 +39,8 @@ const TYPE_OPTIONS: { value: TransactionType; label: string }[] = [
   { value: 'Transfer', label: '이체' },
 ]
 
-// 계좌 기능이 꺼져 있으면 이체 버튼을 숨긴다. 이체 코드는 Phase 8에서 다시 쓰려고 남겨 둔다. (결정 D16)
-const VISIBLE_TYPE_OPTIONS = FEATURES.accountLinks ? TYPE_OPTIONS : TYPE_OPTIONS.filter((o) => o.value !== 'Transfer')
+// 이체 기능이 꺼져 있으면 이체 버튼을 숨긴다. (features.ts)
+const VISIBLE_TYPE_OPTIONS = FEATURES.transfers ? TYPE_OPTIONS : TYPE_OPTIONS.filter((o) => o.value !== 'Transfer')
 
 interface TransactionFormDialogProps {
   // 열림/닫힘은 부모(페이지)가 state로 가진다. 닫기 버튼·바깥 클릭·Esc를 누르면 onOpenChange(false)가 호출된다.
@@ -68,7 +68,7 @@ function TransactionFormDialog({ open, onOpenChange, ...formProps }: Transaction
         <DialogHeader>
           <DialogTitle>{isEdit ? '거래 수정' : '거래 등록'}</DialogTitle>
           <DialogDescription>
-            {FEATURES.accountLinks ? '수입·지출 또는 내 계좌 간 이체 내역을 입력하세요.' : '수입·지출 내역을 입력하세요.'}
+            {FEATURES.transfers ? '수입·지출 또는 내 계좌 간 이체 내역을 입력하세요.' : '수입·지출 내역을 입력하세요.'}
           </DialogDescription>
         </DialogHeader>
         {/* DialogContent는 닫히면 화면에서 사라진다(unmount). 그래서 폼 state를 아래 컴포넌트에 두면
@@ -124,6 +124,13 @@ function TransactionForm({
   // 같은 계좌로 이체할 수는 없다. 둘 다 고른 뒤에만 오류로 본다 (고르는 중에는 빈 값이라 같을 수 있음)
   const isSameAccount = isTransfer && accountId !== '' && accountId === toAccountId
 
+  // 고를 수 있는 계좌: 사용 중인 계좌 + 이 거래에 이미 연결된 계좌.
+  // 사용 안 함으로 바꾼 계좌의 옛 거래를 열었을 때, 목록에 없어서 연결이 풀린 것처럼 보이지 않게 한다
+  const accountOptions = accounts.filter((a) => a.isActive || a.id === transaction?.accountId)
+  const selectedAccount = accounts.find((a) => a.id.toString() === accountId)
+  // 'YYYY-MM-DD'는 자릿수가 같아서 문자열끼리 비교해도 날짜 순서와 같다
+  const isBeforeOpening = selectedAccount !== undefined && date !== '' && date < selectedAccount.openingDate
+
   function changeType(nextType: TransactionType) {
     setType(nextType)
     // 종류를 바꾸면 이전에 고른 카테고리는 맞지 않으므로 비운다
@@ -147,8 +154,8 @@ function TransactionForm({
       await onSubmit({
         date,
         type,
-        // 계좌 기능이 꺼져 있으면 계좌를 보내지 않는다 (선택 항목, 결정 D16)
-        accountId: FEATURES.accountLinks ? Number(accountId) : undefined,
+        // 계좌는 선택 항목. 안 골랐으면('') 보내지 않는다. Number('')는 0이 되므로 그대로 바꾸면 안 된다
+        accountId: accountId === '' ? undefined : Number(accountId),
         // 이체면 받는 계좌만, 수입/지출이면 카테고리만 보낸다. 화면에 안 보이는 칸의 값이 섞여 저장되지 않게 한다.
         toAccountId: isTransfer ? Number(toAccountId) : undefined,
         categoryId: isTransfer ? undefined : Number(categoryId),
@@ -253,12 +260,24 @@ function TransactionForm({
         </div>
       )}
 
-      {/* 계좌 선택은 계좌 기능이 켜졌을 때만 (결정 D16) */}
-      {FEATURES.accountLinks && (
+      {/* 등록한 계좌가 없으면 칸을 숨긴다. 계좌 없이 가계부만 쓰는 사람에게는 필요 없는 칸이다 */}
+      {(isTransfer || accountOptions.length > 0) && (
         <div className="flex flex-col gap-2">
           {/* 이체면 "보내는 계좌", 아니면 "계좌" */}
           <Label htmlFor="account">{isTransfer ? '보내는 계좌' : '계좌'}</Label>
-          <AccountSelect id="account" accounts={accounts} value={accountId} onChange={setAccountId} />
+          <AccountSelect
+            id="account"
+            accounts={accountOptions}
+            required={isTransfer}
+            aria-describedby="accountHelp"
+            value={accountId}
+            onChange={setAccountId}
+          />
+          {isBeforeOpening && (
+            <p id="accountHelp" className="text-sm text-muted-foreground">
+              이 계좌의 기준일({formatFullDate(selectedAccount.openingDate)})보다 앞선 거래라 잔액은 바뀌지 않습니다.
+            </p>
+          )}
         </div>
       )}
 
@@ -268,7 +287,8 @@ function TransactionForm({
           {/* aria-invalid / aria-describedby 설명은 RegisterPage의 비밀번호 확인 칸 참고 */}
           <AccountSelect
             id="toAccount"
-            accounts={accounts}
+            accounts={accountOptions}
+            required
             value={toAccountId}
             onChange={setToAccountId}
             aria-invalid={isSameAccount}
@@ -351,19 +371,20 @@ type AccountSelectProps = Omit<ComponentProps<typeof NativeSelect>, 'value' | 'o
 }
 
 // ...rest: 위에서 꺼내고 남은 나머지 props를 한 객체로 모은다. 그대로 NativeSelect에 넘긴다.
-function AccountSelect({ accounts, value, onChange, ...rest }: AccountSelectProps) {
+// required: 이체는 꼭 골라야 하고, 수입·지출은 안 골라도 된다. 첫 항목의 글자로 그 차이를 알려준다
+function AccountSelect({ accounts, value, onChange, required, ...rest }: AccountSelectProps) {
   return (
     <NativeSelect
       {...rest}
       className="w-full"
-      required
+      required={required}
       value={value}
       onChange={(event) => onChange(event.target.value)}
     >
-      <NativeSelectOption value="">선택하세요</NativeSelectOption>
+      <NativeSelectOption value="">{required ? '선택하세요' : '선택 안 함'}</NativeSelectOption>
       {accounts.map((a) => (
         <NativeSelectOption key={a.id} value={a.id}>
-          {a.name}
+          {a.isActive ? a.name : `${a.name} (사용 안 함)`}
         </NativeSelectOption>
       ))}
     </NativeSelect>
