@@ -7,6 +7,8 @@ export type SavingKind = 'Free' | 'Installment' | 'Deposit'
 export type SavingPaymentType = 'Fixed' | 'Flexible' | 'WeeklyIncreasing'
 // 이자 방식: 단리 / 월복리
 export type InterestMethod = 'Simple' | 'MonthlyCompound'
+// 이자 과세 유형 (결정 D32): 일반과세 / 상호금융 저율과세 / 세금우대 / 비과세. 세율 숫자는 Backend가 유형·가입일로 계산한다
+export type SavingTaxType = 'General' | 'MutualLowRate' | 'Preferential' | 'TaxFree'
 // 상태: 진행 중 / 완료(달성·만기 수령·해지) / 보관
 export type SavingStatus = 'Active' | 'Completed' | 'Archived'
 
@@ -35,7 +37,9 @@ export interface Saving {
   maturityDate?: string // 적금·예금은 만기일, 자유저금은 목표일(선택)
   interestRate?: number // 연이율(%)
   interestMethod: InterestMethod
-  taxRate: number // 세율(%) 기본 15.4, 비과세 0
+  taxType: SavingTaxType
+  isHighIncome: boolean // 상호금융: 총급여 7천만 원 초과(농어민 조합원 아님)
+  taxRate: number // 실제 적용 세율(%) — Backend가 taxType·가입일·isHighIncome으로 계산
   paymentType?: SavingPaymentType
   plannedAmount?: number
   status: SavingStatus
@@ -78,6 +82,13 @@ export const PAYMENT_TYPE_LABELS: Record<SavingPaymentType, string> = {
   WeeklyIncreasing: '26주',
 }
 
+export const TAX_TYPE_LABELS: Record<SavingTaxType, string> = {
+  General: '일반과세',
+  MutualLowRate: '상호금융 저율과세',
+  Preferential: '세금우대',
+  TaxFree: '비과세',
+}
+
 // 저금 등록·수정 요청 (POST/PUT /api/savings, SaveSavingRequest). 종류에 맞지 않는 칸은 보내지 않는다(undefined → JSON에서 빠짐).
 // openingAmount: 이미 가입해 진행 중인 상품의 기존 금액 (결정 D24 — 기간별 저금 합계에서는 빠진다)
 export interface SavingInput {
@@ -89,7 +100,8 @@ export interface SavingInput {
   maturityDate?: string
   interestRate?: number
   interestMethod?: InterestMethod
-  taxRate?: number
+  taxType?: SavingTaxType
+  isHighIncome?: boolean
   paymentType?: SavingPaymentType
   plannedAmount?: number
   memo?: string

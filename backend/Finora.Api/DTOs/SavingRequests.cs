@@ -32,7 +32,11 @@ public record SaveSavingRequest(
 
     InterestMethod? InterestMethod,
 
-    decimal? TaxRate,
+    // 과세 유형 (비우면 일반과세). 세율은 직접 받지 않고 유형·가입일·IsHighIncome으로 계산한다 (SavingTaxRules, 결정 D32)
+    SavingTaxType? TaxType,
+
+    // 상호금융 저율과세에서만: 총급여 7천만 원 초과(농어민 조합원 아님)면 true. 다른 유형에서는 보내도 false로 저장
+    bool? IsHighIncome,
 
     SavingPaymentType? PaymentType,
 

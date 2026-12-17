@@ -26,6 +26,19 @@ public enum SavingPaymentType
     WeeklyIncreasing,
 }
 
+// 이자 과세 유형 (결정 D32). 세율(%)은 유형에서 정해진다 → SavingTaxRules
+// - General: 일반과세 15.4%
+// - MutualLowRate: 상호금융(농협·수협·신협·새마을금고·산림조합) 예탁금 저율과세. 가입일·소득 구분에 따라 1.4% / 6.4% / 10.4%
+// - Preferential: 옛 세금우대종합저축 9.5% (2014년까지 가입한 상품)
+// - TaxFree: 비과세 0% (비과세종합저축, ISA 등)
+public enum SavingTaxType
+{
+    General,
+    MutualLowRate,
+    Preferential,
+    TaxFree,
+}
+
 // 저금 상태. Active = 진행 중, Completed = 달성·만기 수령·해지, Archived = 보관 (목록에서 숨기되 기록은 남김)
 public enum SavingStatus
 {
@@ -64,7 +77,16 @@ public class Saving
 
     public InterestMethod InterestMethod { get; set; }
 
-    // 이자에 붙는 세율(%). 일반과세 15.4 = 소득세 14 + 지방소득세 1.4, 비과세 0
+    // 이자 과세 유형 (결정 D32)
+    public SavingTaxType TaxType { get; set; }
+
+    // 상호금융 저율과세에서만 쓴다: 총급여 7천만 원(종합소득 6천만 원) 초과이고 농어민 조합원이 아니면 true.
+    // 2026년부터 이런 가입자는 저율 분리과세(5% → 9%)를 받는다
+    public bool IsHighIncome { get; set; }
+
+    // 이자에 붙는 세율(%). 일반과세 15.4 = 소득세 14 + 지방소득세 1.4, 비과세 0.
+    // 직접 입력받지 않고 저장할 때 TaxType·가입일·IsHighIncome으로 계산해 넣는다 (SavingTaxRules).
+    // 계산 결과를 칸으로 남겨 두는 이유: 예상 이자 계산(SavingCalculator)과 화면이 유형 규칙을 몰라도 이 값만 보면 된다
     public decimal TaxRate { get; set; }
 
     // 적금만 쓴다. 자유저금·예금은 null

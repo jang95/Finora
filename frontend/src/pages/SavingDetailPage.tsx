@@ -63,6 +63,7 @@ import {
   ENTRY_TYPE_LABELS,
   PAYMENT_TYPE_LABELS,
   SAVING_KIND_LABELS,
+  TAX_TYPE_LABELS,
   type CloseSavingInput,
   type Saving,
   type SavingEntry,
@@ -526,7 +527,7 @@ function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan
           <StatTile icon={Percent} tone="green" label="연이율">
             {saving.interestRate}%
             <span className="block text-xs font-medium text-muted-foreground">
-              {saving.interestMethod === 'Simple' ? '단리' : '월복리'} · 세율 {saving.taxRate}%
+              {saving.interestMethod === 'Simple' ? '단리' : '월복리'} · {TAX_TYPE_LABELS[saving.taxType]} {saving.taxRate}%
             </span>
           </StatTile>
         )}

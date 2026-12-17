@@ -17,7 +17,7 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
 
     private record SavingDto(
         int Id, string Name, string Kind, decimal? TargetAmount, string StartDate, string? MaturityDate, decimal? InterestRate,
-        string InterestMethod, decimal TaxRate, string? PaymentType, decimal? PlannedAmount, string Status, decimal Balance, CalculationDto? Calculation = null);
+        string InterestMethod, string TaxType, bool IsHighIncome, decimal TaxRate, string? PaymentType, decimal? PlannedAmount, string Status, decimal Balance, CalculationDto? Calculation = null);
 
     private record CalculationDto(
         decimal PaidPrincipal, decimal? ExpectedPrincipal, decimal? ExpectedInterest, decimal? ExpectedTax, decimal? ExpectedReceive,
@@ -58,11 +58,48 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
 
         Assert.Equal("Active", saving.Status);
         Assert.Equal("Simple", saving.InterestMethod);
+        Assert.Equal("General", saving.TaxType);
         Assert.Equal(15.4m, saving.TaxRate);
         // 예금에는 납입 방식·계획 금액이 없다 → 보내도 저장하지 않는다
         Assert.Null(saving.PaymentType);
         Assert.Null(saving.PlannedAmount);
         Assert.Equal(0m, saving.Balance);
+    }
+
+    [Fact]
+    public async Task TaxType_MutualLowRate_RateFollowsStartDateAndIncome()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        // 2026년 가입 + 총급여 7천만 원 초과 → 5% 분리과세(실제 6.4%) (결정 D32)
+        var body = new
+        {
+            name = "조합 예금", kind = "Deposit", startDate = "2026-03-01", maturityDate = "2027-03-01",
+            interestRate = 3.0, taxType = "MutualLowRate", isHighIncome = true,
+        };
+
+        var saving = await CreateSavingAsync(client, body);
+
+        Assert.Equal("MutualLowRate", saving.TaxType);
+        Assert.True(saving.IsHighIncome);
+        Assert.Equal(6.4m, saving.TaxRate);
+
+        // 가입일을 2025년으로 고치면 세율도 다시 계산된다 → 1.4%
+        var changed = await client.PutAsJsonAsync($"/api/savings/{saving.Id}", new
+        {
+            name = "조합 예금", kind = "Deposit", startDate = "2025-12-01", maturityDate = "2026-12-01",
+            interestRate = 3.0, taxType = "MutualLowRate", isHighIncome = true,
+        });
+        Assert.Equal(1.4m, (await changed.Content.ReadFromJsonAsync<SavingDto>())!.TaxRate);
+
+        // 일반과세로 바꾸면 소득 구분은 의미가 없어서 false로 저장된다
+        var general = await client.PutAsJsonAsync($"/api/savings/{saving.Id}", new
+        {
+            name = "조합 예금", kind = "Deposit", startDate = "2026-03-01", maturityDate = "2027-03-01",
+            interestRate = 3.0, taxType = "General", isHighIncome = true,
+        });
+        var generalSaving = (await general.Content.ReadFromJsonAsync<SavingDto>())!;
+        Assert.False(generalSaving.IsHighIncome);
+        Assert.Equal(15.4m, generalSaving.TaxRate);
     }
 
     [Fact]

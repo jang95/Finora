@@ -118,6 +118,7 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
             e.Property(x => x.InterestMethod).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.PaymentType).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.TaxType).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.TargetAmount).HasPrecision(18, 2);
             e.Property(x => x.PlannedAmount).HasPrecision(18, 2);
             // numeric(6,3): 연이율 3.555%처럼 소수 셋째 자리까지 (최대 999.999)

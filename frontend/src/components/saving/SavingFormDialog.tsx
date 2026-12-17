@@ -12,6 +12,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -32,6 +33,7 @@ import {
   type SavingInput,
   type SavingKind,
   type SavingPaymentType,
+  type SavingTaxType,
 } from '@/types/saving'
 import { estimateOpening } from '@/services/savingService'
 import { getToday } from '@/utils/yearMonth'
@@ -40,11 +42,12 @@ import { getToday } from '@/utils/yearMonth'
 const KIND_OPTIONS = Object.keys(SAVING_KIND_LABELS) as SavingKind[]
 const PAYMENT_TYPE_OPTIONS = Object.keys(PAYMENT_TYPE_LABELS) as SavingPaymentType[]
 
-// 세율 선택지 (결정 D24: 기본 일반과세 15.4%, 비과세 0%). 값은 문자열로 들고 있다가 보낼 때 숫자로 바꾼다
-const TAX_OPTIONS = [
-  { value: '15.4', label: '일반과세 15.4%' },
-  { value: '9.5', label: '세금우대 9.5%' },
-  { value: '0', label: '비과세 0%' },
+// 과세 유형 선택지 (결정 D32). 세율 숫자는 보내지 않는다 — Backend가 유형·가입일·소득 구분으로 계산한다 (SavingTaxRules)
+const TAX_TYPE_OPTIONS: { value: SavingTaxType; label: string }[] = [
+  { value: 'General', label: '일반과세 15.4%' },
+  { value: 'MutualLowRate', label: '상호금융 저율과세 (농협·수협·신협·새마을금고 등)' },
+  { value: 'TaxFree', label: '비과세 0% (비과세종합저축·ISA 등)' },
+  { value: 'Preferential', label: '세금우대 9.5% (2014년까지 가입한 상품)' },
 ]
 
 interface SavingFormDialogProps {
@@ -112,7 +115,8 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
   const [plannedAmount, setPlannedAmount] = useState(toText(saving?.plannedAmount))
   const [interestRate, setInterestRate] = useState(toText(saving?.interestRate))
   const [interestMethod, setInterestMethod] = useState<InterestMethod>(saving?.interestMethod ?? 'Simple')
-  const [taxRate, setTaxRate] = useState(saving?.taxRate.toString() ?? '15.4')
+  const [taxType, setTaxType] = useState<SavingTaxType>(saving?.taxType ?? 'General')
+  const [isHighIncome, setIsHighIncome] = useState(saving?.isHighIncome ?? false)
   const [openingAmount, setOpeningAmount] = useState(toText(initialOpening))
   const [memo, setMemo] = useState(saving?.memo ?? '')
   const [isSaving, setIsSaving] = useState(false)
@@ -131,10 +135,7 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
   const plannedLabel = isPlannedRequired ? plannedBaseLabel : `${plannedBaseLabel} (선택)`
   const openingLabel = isDeposit ? '원금' : '지금까지 넣은 금액'
 
-  // 저장된 세율이 선택지에 없으면(API로 다른 값을 넣은 경우 등) 그 값도 선택지에 넣어 그대로 보이게 한다
-  const taxOptions = TAX_OPTIONS.some((o) => Number(o.value) === Number(taxRate))
-    ? TAX_OPTIONS
-    : [...TAX_OPTIONS, { value: taxRate, label: `${taxRate}%` }]
+  const isMutual = taxType === 'MutualLowRate'
 
   // 빈 칸은 보내지 않는다 (undefined → JSON에서 빠짐 → Backend에서 null)
   const toNumber = (value: string) => (value === '' ? undefined : Number(value))
@@ -157,7 +158,9 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
         // 연이율 "3.5"(%) → 3.5. 계산은 Backend decimal에서 한다 (결정 D4)
         interestRate: toNumber(interestRate),
         interestMethod,
-        taxRate: Number(taxRate),
+        taxType,
+        // 소득 구분은 상호금융일 때만 보낸다 (다른 유형이면 Backend도 false로 저장)
+        isHighIncome: isMutual ? isHighIncome : undefined,
         memo: memo.trim() || undefined,
         // 수정에서 "새로 가입"으로 바꾸면 비워서 보낸다 → Backend가 기존 금액 기록을 지운다 (PUT은 "전체를 이 값으로 바꾸기")
         openingAmount: isExisting ? toNumber(openingAmount) : undefined,
@@ -312,14 +315,41 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
         </Field>
       </div>
 
-      <Field id="taxRate" label="이자 세금">
-        <NativeSelect id="taxRate" className="w-full" value={taxRate} onChange={(event) => setTaxRate(event.target.value)}>
-          {taxOptions.map((option) => (
+      <Field
+        id="taxType"
+        label="이자 세금"
+        hint={
+          isMutual
+            ? '가입일 기준: 2025년까지 가입 1.4%. 2026년부터 총급여 7천만 원(종합소득 6천만 원) 초과면 2026년 가입 약 6.4%, 2027년 이후 약 10.4%. 1인당 3천만 원 한도를 넘는 금액은 일반과세입니다.'
+            : undefined
+        }
+      >
+        <NativeSelect
+          id="taxType"
+          className="w-full"
+          value={taxType}
+          onChange={(event) => setTaxType(event.target.value as SavingTaxType)}
+        >
+          {TAX_TYPE_OPTIONS.map((option) => (
             <NativeSelectOption key={option.value} value={option.value}>
               {option.label}
             </NativeSelectOption>
           ))}
         </NativeSelect>
+        {/* 상호금융일 때만: 2026년부터 소득에 따라 세율이 달라진다 (결정 D32) */}
+        {isMutual && (
+          <div className="flex items-start gap-2">
+            {/* Checkbox 설명은 SavingEntryFormDialog 참고 */}
+            <Checkbox
+              id="isHighIncome"
+              checked={isHighIncome}
+              onCheckedChange={(checked) => setIsHighIncome(checked === true)}
+            />
+            <Label htmlFor="isHighIncome" className="font-normal">
+              총급여 7천만 원 초과 (농어민 조합원 제외)
+            </Label>
+          </div>
+        )}
       </Field>
 
       {/* 새로 가입 / 이미 가입한 상품 */}

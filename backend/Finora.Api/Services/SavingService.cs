@@ -19,7 +19,6 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
 {
     // 이자를 가계부 수입으로 기록할 때 기본으로 쓰는 카테고리 (DefaultCategories, Migration AddSavings가 만든 수입 대분류)
     private const string InterestCategoryName = "이자";
-    private const decimal DefaultTaxRate = 15.4m;
     // 예금자보호 한도: 금융기관 한 곳당 원금 + 이자 합쳐 1억 원 (2025년 9월부터)
     private const decimal DepositProtectionLimit = 100_000_000m;
     private const string OpeningMessage = "기존 금액은 저금 등록·수정에서 입력하세요.";
@@ -461,7 +460,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             var balance = list.Sum(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount);
             return new SavingResponse(
                 s.Id, s.Name, s.Kind, s.BankName, s.TargetAmount, s.StartDate, s.MaturityDate, s.InterestRate,
-                s.InterestMethod, s.TaxRate, s.PaymentType, s.PlannedAmount, s.Status, s.Memo,
+                s.InterestMethod, s.TaxType, s.IsHighIncome, s.TaxRate, s.PaymentType, s.PlannedAmount, s.Status, s.Memo,
                 balance, SavingCalculator.Calculate(s, list, today));
         }).ToList();
     }
@@ -535,9 +534,13 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         saving.StartDate = request.StartDate!.Value;
         saving.MaturityDate = request.MaturityDate;
         saving.InterestRate = request.InterestRate;
-        // ??: 왼쪽이 null이면 오른쪽 값. 비우면 단리, 일반과세 15.4%
+        // ??: 왼쪽이 null이면 오른쪽 값. 비우면 단리, 일반과세
         saving.InterestMethod = request.InterestMethod ?? InterestMethod.Simple;
-        saving.TaxRate = request.TaxRate ?? DefaultTaxRate;
+        saving.TaxType = request.TaxType ?? SavingTaxType.General;
+        // 소득 구분은 상호금융 저율과세에서만 의미가 있다. 다른 유형이면 false로 맞춰 둔다
+        saving.IsHighIncome = saving.TaxType == SavingTaxType.MutualLowRate && request.IsHighIncome == true;
+        // 세율은 가입일 기준으로 계산해 저장한다 → 가입일을 고치면 세율도 다시 계산된다 (결정 D32)
+        saving.TaxRate = SavingTaxRules.Rate(saving.TaxType, saving.StartDate, saving.IsHighIncome);
         saving.PaymentType = saving.Kind == SavingKind.Installment ? request.PaymentType : null;
         saving.PlannedAmount = saving.Kind == SavingKind.Deposit ? null : request.PlannedAmount;
         saving.Memo = Clean(request.Memo);
@@ -585,8 +588,6 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
 
         if (request.InterestRate is { } rate && (rate < 0 || rate > 100 || rate != decimal.Round(rate, 3)))
             return (nameof(request.InterestRate), "연이율은 0~100 사이, 소수 셋째 자리까지 입력하세요.");
-        if (request.TaxRate is { } tax && (tax < 0 || tax > 100 || tax != decimal.Round(tax, 2)))
-            return (nameof(request.TaxRate), "세율은 0~100 사이, 소수 둘째 자리까지 입력하세요.");
 
         if (kind == SavingKind.Installment)
         {

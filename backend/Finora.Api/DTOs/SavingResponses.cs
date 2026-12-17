@@ -16,6 +16,9 @@ public record SavingResponse(
     DateOnly? MaturityDate,
     decimal? InterestRate,
     InterestMethod InterestMethod,
+    SavingTaxType TaxType,
+    bool IsHighIncome,
+    // TaxType·가입일로 계산된 실제 세율(%) (SavingTaxRules)
     decimal TaxRate,
     SavingPaymentType? PaymentType,
     decimal? PlannedAmount,
