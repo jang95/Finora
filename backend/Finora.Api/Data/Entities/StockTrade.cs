@@ -1,0 +1,45 @@
+namespace Finora.Api.Data.Entities;
+
+// 주식 거래 종류 (결정 D31)
+public enum StockTradeType
+{
+    Buy,
+    Sell,
+    Dividend,
+}
+
+// 주식 거래 한 건: 매수 / 매도 / 배당 (계획서 8장 StockTrades, 결정 D31). 사용자 소유 테이블
+// 보유수량·평균매수가·손익은 여기에 저장하지 않고, 이 기록들을 StockCalculator로 계산한다 (거래를 고치거나 지워도 어긋나지 않게)
+public class StockTrade
+{
+    public int Id { get; set; }
+
+    public string UserId { get; set; } = null!;
+
+    public int StockId { get; set; }
+
+    public DateOnly Date { get; set; }
+
+    public StockTradeType Type { get; set; }
+
+    // 매수·매도 수량. 소수 주(해외 소수점 거래)도 있어서 decimal, DB는 numeric(18,6). 배당이면 0
+    public decimal Quantity { get; set; }
+
+    // 매수·매도 주당 단가 (numeric(18,6)). 배당이면 0
+    public decimal Price { get; set; }
+
+    // 배당만: 세전 배당금 총액. 매수·매도이면 0 (매수·매도 금액은 수량 × 단가로 계산한다)
+    public decimal Amount { get; set; }
+
+    // 수수료 (매수·매도). 배당은 보통 0
+    public decimal Fee { get; set; }
+
+    // 세금: 매도는 증권거래세, 배당은 배당소득세
+    public decimal Tax { get; set; }
+
+    public string? Memo { get; set; }
+
+    public DateTime CreatedAt { get; set; }
+
+    public DateTime UpdatedAt { get; set; }
+}
