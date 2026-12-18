@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, Landmark, PiggyBank, Plus, Wallet, type LucideIcon } from 'lucide-react'
+import { CandlestickChart, ChevronRight, Landmark, PiggyBank, Plus, Wallet, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import AccountFormDialog from '@/components/asset/AccountFormDialog'
 import AccountListCard from '@/components/asset/AccountListCard'
@@ -18,6 +18,7 @@ import {
   getAssetSummary,
   updateAccount,
 } from '@/services/assetService'
+import { stocksQueryKey } from '@/services/stockService'
 import { transactionsQueryKey } from '@/services/transactionService'
 import type { Account, AccountInput } from '@/types/asset'
 
@@ -47,6 +48,8 @@ function AssetsPage() {
       queryClient.invalidateQueries({ queryKey: accountsQueryKey }),
       // 거래 목록에 계좌 이름이 보이므로, 이름을 바꾸면 거래 데이터도 다시 불러와야 한다
       queryClient.invalidateQueries({ queryKey: transactionsQueryKey }),
+      // 투자 화면의 종목 목록에도 증권 계좌 이름이 보인다
+      queryClient.invalidateQueries({ queryKey: stocksQueryKey }),
     ])
   }
 
@@ -101,11 +104,12 @@ function AssetsPage() {
             <MoneyText amount={summary.totalAssets} />
           </CardTitle>
         </CardHeader>
-        <CardContent className="text-sm">계좌와 저금을 더한 금액입니다.</CardContent>
+        <CardContent className="text-sm">계좌, 저금, 주식 평가금액을 더한 금액입니다.</CardContent>
       </Card>
 
-      {/* 총자산이 무엇으로 이루어졌는지. 모바일은 위아래, sm 이상은 나란히 */}
-      <div className="grid gap-4 sm:grid-cols-2">
+      {/* 총자산이 무엇으로 이루어졌는지. 모바일은 위아래, sm 이상은 3칸 나란히.
+          저금·주식 칸은 누르면 그 화면으로 간다 (모바일 하단 탭에 없는 투자 화면의 입구이기도 하다, 결정 D31) */}
+      <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <AssetPart icon={Landmark} tone="blue" label="계좌" amount={summary.accountTotal} />
         </Card>
@@ -115,6 +119,16 @@ function AssetsPage() {
         >
           <Card className="transition-colors hover:bg-accent/40">
             <AssetPart icon={PiggyBank} tone="orange" label="저금" amount={summary.savingTotal}>
+              <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+            </AssetPart>
+          </Card>
+        </Link>
+        <Link
+          to="/investments"
+          className="block rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <Card className="transition-colors hover:bg-accent/40">
+            <AssetPart icon={CandlestickChart} tone="pink" label="주식" amount={summary.stockTotal}>
               <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
             </AssetPart>
           </Card>

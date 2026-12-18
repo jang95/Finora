@@ -30,5 +30,6 @@ export type AccountInput = Omit<Account, 'id' | 'balance'>
 export interface AssetSummary {
   accountTotal: number
   savingTotal: number
-  totalAssets: number // 계좌 합계 + 저금 합계
+  stockTotal: number // 보유 주식 평가금액 (현재가가 없는 종목은 매입금액, 결정 D31)
+  totalAssets: number // 계좌 합계 + 저금 합계 + 주식
 }

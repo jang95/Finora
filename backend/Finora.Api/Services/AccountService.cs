@@ -9,7 +9,8 @@ namespace Finora.Api.Services;
 
 // 계좌 등록·수정·삭제 (결정 D30).
 // db.Accounts는 Global Query Filter로 항상 "현재 사용자 것"만 보인다 → 다른 사람의 계좌 Id는 404가 된다.
-public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimeProvider time)
+// StockService: 총자산에 주식 평가금액을 더하려고 받는다 (의존성 주입: Program.cs에 등록된 것을 ASP.NET Core가 넣어 준다)
+public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimeProvider time, StockService stocks)
 {
     private const string DuplicateNameMessage = "같은 이름의 계좌가 이미 있습니다.";
 
@@ -17,7 +18,7 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
     public Task<List<AccountResponse>> GetAllAsync(CancellationToken cancellationToken) =>
         ToResponses(db.Accounts.OrderByDescending(a => a.IsActive).ThenBy(a => a.Id)).ToListAsync(cancellationToken);
 
-    // 총자산 = 계좌 합계 + 저금 합계 (결정 D30). 화면에서 더하지 않고 여기서 decimal로 계산한다 (결정 D4)
+    // 총자산 = 계좌 합계 + 저금 합계 + 주식 평가금액 (결정 D30, D31). 화면에서 더하지 않고 여기서 decimal로 계산한다 (결정 D4)
     public async Task<AssetSummaryResponse> GetSummaryAsync(CancellationToken cancellationToken)
     {
         // 계좌별 잔액은 DB가 계산하고, 몇 개 안 되는 계좌 합계만 C#에서 더한다. 잔액 식을 ToResponses 한 곳에만 두려는 것이다.
@@ -30,7 +31,10 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
             .Where(e => e.Date <= today)
             .SumAsync(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount, cancellationToken);
 
-        return new AssetSummaryResponse(accountTotal, savingTotal, accountTotal + savingTotal);
+        // 주식은 투자 화면 합계와 같은 계산을 그대로 쓴다 → 두 화면의 숫자가 어긋나지 않는다
+        var stockTotal = (await stocks.GetSummaryAsync(cancellationToken)).MarketValue;
+
+        return new AssetSummaryResponse(accountTotal, savingTotal, stockTotal, accountTotal + savingTotal + stockTotal);
     }
 
     public async Task<ServiceResult<AccountResponse>> CreateAsync(SaveAccountRequest request, CancellationToken cancellationToken)

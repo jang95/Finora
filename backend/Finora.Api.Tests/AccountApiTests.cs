@@ -101,14 +101,14 @@ public class AccountApiTests(PostgresApiFactory factory) : IClassFixture<Postgre
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/accounts", Body(type: "Savings"))).StatusCode);
     }
 
-    private record SummaryDto(decimal AccountTotal, decimal SavingTotal, decimal TotalAssets);
+    private record SummaryDto(decimal AccountTotal, decimal SavingTotal, decimal StockTotal, decimal TotalAssets);
 
     [Fact]
     public async Task Summary_AddsAccountsAndSavings()
     {
         var client = await _server.RegisterAndLoginAsync();
         // 아무것도 없으면 모두 0
-        Assert.Equal(new SummaryDto(0, 0, 0), await client.GetFromJsonAsync<SummaryDto>("/api/accounts/summary"));
+        Assert.Equal(new SummaryDto(0, 0, 0, 0), await client.GetFromJsonAsync<SummaryDto>("/api/accounts/summary"));
 
         await CreateAsync(client, Body(name: "통장", openingBalance: 1000000));
         await CreateAsync(client, Body(name: "마이너스 통장", openingBalance: -300000));
@@ -120,7 +120,7 @@ public class AccountApiTests(PostgresApiFactory factory) : IClassFixture<Postgre
         var savingId = (await saving.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
         (await client.PostAsJsonAsync($"/api/savings/{savingId}/entries", new { date = "2026-01-02", type = "Withdrawal", amount = 30000 })).EnsureSuccessStatusCode();
 
-        Assert.Equal(new SummaryDto(750000, 170000, 920000), await client.GetFromJsonAsync<SummaryDto>("/api/accounts/summary"));
+        Assert.Equal(new SummaryDto(750000, 170000, 0, 920000), await client.GetFromJsonAsync<SummaryDto>("/api/accounts/summary"));
     }
 
     // ---- 거래 연결과 잔액 (Phase 8 완료 기준: "거래를 등록·수정·삭제하면 계좌 잔액이 맞게 바뀜") ----

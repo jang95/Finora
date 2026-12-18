@@ -308,7 +308,11 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
         // 2,000,000 − 700,100 − 800,120 + 449,120 − 300,030 + 6,109 = 654,979. 다른 계좌는 그대로
         Assert.Equal(654_979m, await BalanceAsync(client, account));
         Assert.Equal(100_000m, await BalanceAsync(client, bank));
-        Assert.Equal(754_979m, (await client.GetFromJsonAsync<JsonElement>("/api/accounts/summary")).GetProperty("accountTotal").GetDecimal());
+        // 총자산에는 주식도 들어간다. 현재가가 없어서 매입금액 1,425,000으로 센다 → 754,979 + 1,425,000
+        var summary = await client.GetFromJsonAsync<JsonElement>("/api/accounts/summary");
+        Assert.Equal(
+            (754_979m, 1_425_000m, 2_179_979m),
+            (summary.GetProperty("accountTotal").GetDecimal(), summary.GetProperty("stockTotal").GetDecimal(), summary.GetProperty("totalAssets").GetDecimal()));
 
         // 매도 단가를 91,000으로 고치면 매도 금액이 5,000 늘어난다
         var sell = (await client.GetFromJsonAsync<DetailDto>($"/api/stocks/{id}"))!.Trades.Single(t => t.Type == "Sell");

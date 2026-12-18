@@ -12,7 +12,8 @@ import BrandLogo from '@/components/common/BrandLogo'
 import { cn } from '@/lib/utils'
 
 // hideOnMobile: 모바일 하단 탭에서는 숨기고 PC 사이드 메뉴에만 보여준다.
-// 하단 탭을 6칸으로 유지하려고 아직 "준비 중"인 투자를 뺐다. (결정 D25)
+// 하단 탭을 6칸으로 유지하려고 투자를 뺐다 (결정 D25). 모바일에서는 자산 화면의 "주식" 칸과
+// 대시보드 투자 카드로 투자 화면에 들어간다 (결정 D31)
 const menus = [
   { to: '/', label: '대시보드', icon: LayoutDashboard },
   { to: '/transactions', label: '가계부', icon: ReceiptText },
