@@ -12,6 +12,7 @@ import {
   getCategories,
   renameCategory,
 } from '@/services/categoryService'
+import { stocksQueryKey } from '@/services/stockService'
 import { transactionsQueryKey } from '@/services/transactionService'
 import type { CategoryType } from '@/types/category'
 
@@ -34,6 +35,8 @@ function SettingsPage() {
     await queryClient.invalidateQueries({ queryKey: categoriesQueryKey })
     // 가계부에 표시되는 카테고리 이름도 바뀌었을 수 있으므로 거래 데이터도 다시 불러오게 한다.
     await queryClient.invalidateQueries({ queryKey: transactionsQueryKey })
+    // 주식 배당 거래에도 수입 카테고리 이름이 보인다
+    await queryClient.invalidateQueries({ queryKey: stocksQueryKey })
   }
 
   // 수입/지출 섹션이 같은 처리를 쓰도록 종류만 받아서 props 묶음을 만든다.

@@ -76,3 +76,16 @@ export function formatFullDate(date: string): string {
   const [year, month, day] = date.split('-').map(Number)
   return fullDateFormatter.format(new Date(year, month - 1, day))
 }
+
+// 소수 여섯째 자리까지 (주식 수량·단가. 해외 소수점 거래는 0.5주처럼 소수가 있다)
+const decimalFormatter = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 6 })
+
+// 주식 수량. 20 → "20주", 0.5 → "0.5주"
+export function formatQuantity(quantity: number): string {
+  return `${decimalFormatter.format(quantity)}주`
+}
+
+// 소수가 있을 수 있는 숫자를 쉼표와 함께. 단가 71250.5 → "71,250.5"
+export function formatDecimal(value: number): string {
+  return decimalFormatter.format(value)
+}

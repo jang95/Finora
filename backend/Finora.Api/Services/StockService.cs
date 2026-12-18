@@ -193,7 +193,7 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         // 매수를 지우면 그 뒤의 매도가 "가진 것보다 많이 판 것"이 될 수 있다 → 지우지 않고 409로 알려준다
         var rest = await db.StockTrades.AsNoTracking().Where(t => t.StockId == stockId && t.Id != tradeId).ToListAsync(cancellationToken);
         if (StockCalculator.FindOversell(rest) is { } oversell)
-            return ServiceResult<bool>.Conflict($"이 거래를 지우면 {oversell.Date:yyyy-MM-dd} 매도 수량이 그날 보유수량보다 많아집니다. 매도 거래를 먼저 고치거나 지우세요.");
+            return ServiceResult<bool>.Conflict($"이 거래를 지우면 {KoreanDate(oversell.Date)} 매도 수량이 그날 보유수량보다 많아집니다. 매도 거래를 먼저 고치거나 지우세요.");
 
         // 배당과 함께 기록한 가계부 수입도 같이 지운다
         if (trade.Transaction is not null) db.Transactions.Remove(trade.Transaction);
@@ -204,6 +204,9 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
     }
 
     // ---- 내부 도우미 ----
+
+    // 오류 문구의 날짜: 화면과 같은 한국어 표기. 2026-07-02 → "2026년 7월 2일"
+    private static string KoreanDate(DateOnly date) => $"{date.Year}년 {date.Month}월 {date.Day}일";
 
     // 종목 한 줄을 잠근다 (PostgreSQL SELECT ... FOR UPDATE). 트랜잭션 안에서만 의미가 있고, Commit/Rollback 때 풀린다.
     // 왜: 10주를 가진 채 "10주 매도"를 두 번 빨리 누르면, 두 요청이 모두 "10주 있음"을 읽고 통과해 -10주가 될 수 있다.
@@ -298,7 +301,7 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
             // 이 매도 자체가 보유수량보다 많다
             { } bad when bad.Id == candidate.Id => (nameof(request.Quantity), "그날 보유한 수량보다 많이 팔 수 없습니다."),
             // 이 거래(예: 매수 날짜·수량)를 바꿨더니 뒤의 다른 매도가 보유수량보다 많아진다
-            { } bad => (nameof(request.Quantity), $"이렇게 바꾸면 {bad.Date:yyyy-MM-dd} 매도 수량이 그날 보유수량보다 많아집니다."),
+            { } bad => (nameof(request.Quantity), $"이렇게 바꾸면 {KoreanDate(bad.Date)} 매도 수량이 그날 보유수량보다 많아집니다."),
         };
     }
 
@@ -341,7 +344,7 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         if (MoneyError(tax, mustBePositive: false) is { } taxError) return (nameof(request.Tax), taxError);
         // 매수에는 세금이 없다 (증권거래세는 팔 때만). 받으면 저장만 되고 예수금·손익 어디에도 안 들어가 숫자가 어긋난다
         if (type == StockTradeType.Buy && tax != 0) return (nameof(request.Tax), "매수에는 세금을 입력하지 않습니다.");
-        if (type == StockTradeType.Dividend && tax + fee > amount) return (nameof(request.Tax), "세금과 수수료가 배당금보다 클 수 없습니다.");
+        if (type == StockTradeType.Dividend && tax + fee > amount) return (nameof(request.Tax), "세금이 배당금보다 클 수 없습니다.");
 
         candidate.Date = date;
         candidate.Type = type;

@@ -1,0 +1,249 @@
+import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
+import DecimalInput from '@/components/common/DecimalInput'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { cn } from '@/lib/utils'
+import type { Account } from '@/types/asset'
+import type { Stock, StockInput } from '@/types/stock'
+
+interface StockFormDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  stock: Stock | null // 수정할 종목. null이면 새로 등록
+  accounts: Account[] // 고를 수 있는 증권 계좌 (사용 중인 것 + 이 종목의 지금 계좌)
+  hasTrades: boolean // 거래가 있으면 계좌를 바꿀 수 없다 (Backend 규칙)
+  onSubmit: (input: StockInput) => Promise<void>
+  onDelete: () => Promise<void>
+}
+
+// 종목 등록·수정 팝업. 현재가도 여기서 고친다 (시세 API는 Phase 11)
+function StockFormDialog({ open, onOpenChange, ...formProps }: StockFormDialogProps) {
+  const isEdit = formProps.stock !== null
+  // useRef: 화면의 입력칸(DOM)을 가리키는 상자. priceRef.current가 그 입력칸이다 (값이 바뀌어도 다시 그리지 않는다)
+  const priceRef = useRef<HTMLInputElement>(null)
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {/* max-h + overflow-y-auto: 작은 휴대폰 화면에서 팝업이 길면 안에서 스크롤한다 (SavingFormDialog와 같음)
+          onOpenAutoFocus: 팝업이 열릴 때 처음 포커스할 칸. 수정은 가장 자주 바꾸는 현재가로 (기본은 첫 입력칸) */}
+      <DialogContent
+        className="max-h-[90svh] overflow-y-auto"
+        onOpenAutoFocus={(event) => {
+          if (!isEdit) return
+          event.preventDefault()
+          priceRef.current?.focus()
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>{isEdit ? '종목 수정' : '종목 등록'}</DialogTitle>
+          <DialogDescription>
+            {isEdit ? '현재가를 바꾸면 평가금액과 평가손익이 다시 계산됩니다.' : '증권 계좌에 가진 종목을 등록하세요.'}
+          </DialogDescription>
+        </DialogHeader>
+        {/* Radix Dialog는 닫히면 안의 내용을 화면에서 없앤다(unmount) → 열 때마다 새 폼이 만들어져 지난번 입력이 남지 않는다 */}
+        <StockForm {...formProps} priceRef={priceRef} onCancel={() => onOpenChange(false)} />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+type StockFormProps = Omit<StockFormDialogProps, 'open' | 'onOpenChange'> & {
+  onCancel: () => void
+  priceRef: RefObject<HTMLInputElement | null>
+}
+
+function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, priceRef }: StockFormProps) {
+  // 계좌가 하나뿐이면 처음부터 골라 둔다
+  const [accountId, setAccountId] = useState(() => String(stock?.accountId ?? (accounts.length === 1 ? accounts[0].id : '')))
+  const [name, setName] = useState(stock?.name ?? '')
+  const [symbol, setSymbol] = useState(stock?.symbol ?? '')
+  // 숫자 칸은 문자열로 들고 있다 (DecimalInput 설명 참고). 없으면 빈 칸
+  const [currentPrice, setCurrentPrice] = useState(stock?.currentPrice?.toString() ?? '')
+  // 새 종목은 빈 칸 → 보내지 않으면 Backend 기본값. 수정이면 지금 비율로 채운다
+  const [feeRate, setFeeRate] = useState(stock?.feeRate.toString() ?? '')
+  const [sellTaxRate, setSellTaxRate] = useState(stock?.sellTaxRate.toString() ?? '')
+  const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const isEdit = stock !== null
+
+  // 빈 칸이면 undefined (JSON에서 빠짐), 아니면 숫자. Number('0.015') → 0.015
+  // "."만 친 경우도 빈 칸으로 본다 (Number('.')은 NaN이고, JSON으로 보내면 null이 되어 값이 지워진다)
+  const toNumber = (text: string) => (text === '' || text === '.' ? undefined : Number(text))
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    setIsSaving(true)
+    try {
+      await onSubmit({
+        accountId: Number(accountId),
+        name: name.trim(),
+        symbol: symbol.trim() || undefined,
+        currentPrice: toNumber(currentPrice),
+        feeRate: toNumber(feeRate),
+        sellTaxRate: toNumber(sellTaxRate),
+      })
+    } catch (err) {
+      // Backend 검사 문구(예: "같은 계좌에 같은 이름의 종목이 있습니다.")가 ApiError.message로 온다
+      setError(err instanceof Error ? err.message : '저장하지 못했습니다.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  async function handleDelete() {
+    setError('')
+    setIsSaving(true)
+    try {
+      await onDelete()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '삭제하지 못했습니다.')
+      setIsSaving(false)
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <Field id="stockAccount" label="증권 계좌">
+        <NativeSelect
+          id="stockAccount"
+          className="w-full"
+          required
+          // 거래가 생긴 뒤에는 돈이 오간 계좌가 통째로 바뀌므로 고정한다
+          disabled={isEdit && hasTrades}
+          value={accountId}
+          onChange={(event) => setAccountId(event.target.value)}
+        >
+          <NativeSelectOption value="" disabled>
+            계좌 선택
+          </NativeSelectOption>
+          {accounts.map((account) => (
+            <NativeSelectOption key={account.id} value={account.id}>
+              {account.name}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        {isEdit && hasTrades && <Hint>거래가 있는 종목은 계좌를 바꿀 수 없습니다.</Hint>}
+      </Field>
+
+      <Field id="stockName" label="종목 이름">
+        <Input
+          id="stockName"
+          required
+          autoComplete="off"
+          maxLength={50}
+          placeholder="예: 가짜전자"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </Field>
+
+      <Field id="stockSymbol" label="종목코드 (선택)">
+        <Input
+          id="stockSymbol"
+          autoComplete="off"
+          maxLength={20}
+          placeholder="예: 000000"
+          value={symbol}
+          onChange={(event) => setSymbol(event.target.value)}
+        />
+      </Field>
+
+      <Field id="stockPrice" label="현재가 (선택)">
+        <DecimalInput id="stockPrice" ref={priceRef} maxDecimals={6} value={currentPrice} onChange={setCurrentPrice} />
+        <Hint>비워 두면 평가금액 대신 매입금액으로 보여줍니다.</Hint>
+      </Field>
+
+      {/* sm 이상: 두 비율 칸을 나란히 */}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field id="stockFeeRate" label="수수료율 (%)">
+          <DecimalInput id="stockFeeRate" maxDecimals={4} placeholder="0.015" value={feeRate} onChange={setFeeRate} />
+        </Field>
+        <Field id="stockTaxRate" label="매도 세금률 (%)">
+          <DecimalInput id="stockTaxRate" maxDecimals={4} placeholder="0.2" value={sellTaxRate} onChange={setSellTaxRate} />
+        </Field>
+      </div>
+      <Hint className="-mt-2">
+        평가손익에서 "지금 팔면 낼 수수료·세금"을 추정할 때 씁니다 (키움 잔고 화면과 같은 방식).{' '}
+        {isEdit ? '비워 두면 지금 값을 유지합니다.' : '비워 두면 기본값(0.015%, 0.2%)입니다.'}
+      </Hint>
+
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+
+      <DialogFooter>
+        {isEdit && (
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button type="button" variant="destructive" className="sm:mr-auto" disabled={isSaving}>
+                삭제
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>"{stock.name}" 종목을 삭제할까요?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  모든 거래내역과, 배당과 함께 기록한 가계부 수입도 삭제됩니다. 증권 계좌 예수금도 그만큼 바뀝니다. 되돌릴 수
+                  없습니다.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>취소</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={handleDelete}>
+                  삭제
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
+        <Button type="button" variant="outline" onClick={onCancel}>
+          취소
+        </Button>
+        <Button type="submit" disabled={isSaving}>
+          {isSaving ? '저장 중...' : '저장'}
+        </Button>
+      </DialogFooter>
+    </form>
+  )
+}
+
+// 이름표 + 입력칸 묶음
+function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+    </div>
+  )
+}
+
+// 입력칸 아래 작은 안내 글
+function Hint({ children, className }: { children: ReactNode; className?: string }) {
+  return <p className={cn('text-xs text-muted-foreground', className)}>{children}</p>
+}
+
+export default StockFormDialog
