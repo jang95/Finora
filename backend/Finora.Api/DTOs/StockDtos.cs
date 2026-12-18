@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Finora.Api.Data.Entities;
 
 namespace Finora.Api.DTOs;
 
@@ -39,3 +40,38 @@ public record StockResponse(
     decimal? MarketValue,
     decimal? UnrealizedProfit,
     decimal? ReturnRate);
+
+// 매수/매도/배당 등록·수정 요청 (POST/PUT /api/stocks/{id}/trades, 결정 D31)
+// - 매수·매도: Quantity(수량), Price(주당 단가) 필수. Amount는 쓰지 않는다
+// - 배당: Amount(세전 배당금 총액) 필수. Quantity·Price는 쓰지 않는다
+// - Fee(수수료)·Tax(매도는 증권거래세, 배당은 배당소득세): 비우면 0
+public record SaveStockTradeRequest(
+    [Required(ErrorMessage = "날짜를 입력하세요.")]
+    DateOnly? Date,
+    [Required(ErrorMessage = "거래 종류를 선택하세요.")]
+    [EnumDataType(typeof(StockTradeType), ErrorMessage = "거래 종류가 올바르지 않습니다.")]
+    StockTradeType? Type,
+    decimal? Quantity,
+    decimal? Price,
+    decimal? Amount,
+    decimal? Fee,
+    decimal? Tax,
+    [MaxLength(100, ErrorMessage = "메모는 100자 이하로 입력하세요.")]
+    string? Memo);
+
+// 거래 한 건. NetAmount: 이 거래로 증권 계좌 현금(예수금)이 바뀐 금액 (Backend 계산)
+//   매수 −(수량 × 단가 + 수수료) / 매도 +(수량 × 단가 − 수수료 − 세금) / 배당 +(배당금 − 세금)
+public record StockTradeResponse(
+    int Id,
+    DateOnly Date,
+    StockTradeType Type,
+    decimal Quantity,
+    decimal Price,
+    decimal Amount,
+    decimal Fee,
+    decimal Tax,
+    string? Memo,
+    decimal NetAmount);
+
+// GET /api/stocks/{id} — 종목 + 계산 결과 + 거래내역 (최근 거래 먼저)
+public record StockDetailResponse(StockResponse Stock, List<StockTradeResponse> Trades);

@@ -93,8 +93,8 @@ public static class StockCalculator
                     break;
 
                 case StockTradeType.Dividend:
-                    // 배당은 보유수량·매입금액을 바꾸지 않는다. 세후 금액만 쌓는다
-                    dividend += trade.Amount - trade.Tax;
+                    // 배당은 보유수량·매입금액을 바꾸지 않는다. 세후 금액만 쌓는다 (수수료가 있으면 그것도 뺀다. 보통 0)
+                    dividend += trade.Amount - trade.Tax - trade.Fee;
                     break;
             }
         }
@@ -140,6 +140,16 @@ public static class StockCalculator
         }
         return null;
     }
+
+    // 거래 한 건으로 증권 계좌 현금(예수금)이 바뀐 금액. 매수는 나가고(−), 매도·배당은 들어온다(+)
+    //   매수 −(수량 × 단가 + 수수료) / 매도 수량 × 단가 − 수수료 − 세금 / 배당 배당금 − 세금 − 수수료
+    // switch 식: 값에 따라 결과 하나를 고른다 (TypeScript라면 switch 문 + return)
+    public static decimal NetAmount(StockTrade trade) => trade.Type switch
+    {
+        StockTradeType.Buy => -(Money(trade.Quantity * trade.Price) + trade.Fee),
+        StockTradeType.Sell => Money(trade.Quantity * trade.Price) - trade.Fee - trade.Tax,
+        _ => trade.Amount - trade.Tax - trade.Fee,
+    };
 
     // 같은 날 거래는 입력한 순서(Id)대로. 같은 날 사고 팔았을 때 "산 다음 판 것"으로 계산된다
     private static IEnumerable<StockTrade> Ordered(IEnumerable<StockTrade> trades) =>

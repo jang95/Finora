@@ -417,7 +417,21 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
         // A의 증권 계좌에 B가 종목을 만들 수 없다 (없는 계좌처럼 400)
         Assert.Equal(HttpStatusCode.BadRequest, (await clientB.PostAsJsonAsync("/api/stocks", stockBody)).StatusCode);
 
+        // 거래: A의 종목 상세·거래 추가·수정·삭제 모두 B에게는 없는 것 (404)
+        var tradeBody = new { type = "Buy", date = "2026-03-02", quantity = 10, price = 1000 };
+        var tradeResponse = await clientA.PostAsJsonAsync($"/api/stocks/{stockA}/trades", tradeBody);
+        var tradeA = (await tradeResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.GetAsync($"/api/stocks/{stockA}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PostAsJsonAsync($"/api/stocks/{stockA}/trades", tradeBody)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PutAsJsonAsync($"/api/stocks/{stockA}/trades/{tradeA}", tradeBody)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/stocks/{stockA}/trades/{tradeA}")).StatusCode);
+        // B가 자기 종목 Id에 A의 거래 Id를 붙여 보내도 404
+        var accountB = (await (await clientB.PostAsJsonAsync("/api/accounts", accountBody)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var stockB = (await (await clientB.PostAsJsonAsync("/api/stocks", new { accountId = accountB, name = "가짜전자" })).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/stocks/{stockB}/trades/{tradeA}")).StatusCode);
+
         Assert.Equal(1, (await clientA.GetFromJsonAsync<JsonElement>("/api/stocks")).GetArrayLength());
+        Assert.Equal(10m, (await clientA.GetFromJsonAsync<JsonElement>($"/api/stocks/{stockA}")).GetProperty("stock").GetProperty("quantity").GetDecimal());
     }
 
     // ---- 테스트 도우미 ----

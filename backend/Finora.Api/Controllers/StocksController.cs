@@ -13,6 +13,11 @@ public class StocksController(StockService stocks) : ControllerBase
     [HttpGet]
     public Task<List<StockResponse>> GetAll(CancellationToken cancellationToken) => stocks.GetAllAsync(cancellationToken);
 
+    // GET /api/stocks/{id} — 종목 + 계산 결과 + 거래내역. 내 종목이 아니면 404
+    [HttpGet("{id:int}")]
+    public async Task<ActionResult<StockDetailResponse>> Get(int id, CancellationToken cancellationToken) =>
+        ToResponse(await stocks.GetAsync(id, cancellationToken));
+
     // POST /api/stocks — 등록. 201 + 만든 종목
     [HttpPost]
     public async Task<ActionResult<StockResponse>> Create([FromBody] SaveStockRequest request, CancellationToken cancellationToken)
@@ -39,5 +44,39 @@ public class StocksController(StockService stocks) : ControllerBase
         var result = await stocks.DeleteAsync(id, cancellationToken);
         if (result.IsNotFound) return NotFound();
         return NoContent();
+    }
+
+    // POST /api/stocks/{id}/trades — 매수 / 매도 / 배당 기록. 201 + 저장된 거래. 보유수량보다 많이 팔면 400
+    [HttpPost("{id:int}/trades")]
+    public async Task<ActionResult<StockTradeResponse>> CreateTrade(int id, [FromBody] SaveStockTradeRequest request, CancellationToken cancellationToken)
+    {
+        var result = await stocks.CreateTradeAsync(id, request, cancellationToken);
+        if (result.Value is not null) return StatusCode(StatusCodes.Status201Created, result.Value);
+        return ToResponse(result);
+    }
+
+    // PUT /api/stocks/{id}/trades/{tradeId} — 거래 수정
+    [HttpPut("{id:int}/trades/{tradeId:int}")]
+    public async Task<ActionResult<StockTradeResponse>> UpdateTrade(
+        int id, int tradeId, [FromBody] SaveStockTradeRequest request, CancellationToken cancellationToken) =>
+        ToResponse(await stocks.UpdateTradeAsync(id, tradeId, request, cancellationToken));
+
+    // DELETE /api/stocks/{id}/trades/{tradeId} — 거래 삭제. 204. 지우면 뒤의 매도가 보유수량을 넘으면 409
+    [HttpDelete("{id:int}/trades/{tradeId:int}")]
+    public async Task<IActionResult> DeleteTrade(int id, int tradeId, CancellationToken cancellationToken)
+    {
+        var result = await stocks.DeleteTradeAsync(id, tradeId, cancellationToken);
+        if (result.IsNotFound) return NotFound();
+        if (result.ConflictMessage is not null) return Problem(detail: result.ConflictMessage, statusCode: StatusCodes.Status409Conflict);
+        return NoContent();
+    }
+
+    // ServiceResult → HTTP 응답 (SavingsController.ToResponse와 같다)
+    private ActionResult<T> ToResponse<T>(ServiceResult<T> result)
+    {
+        if (result.IsNotFound) return NotFound();
+        if (result.Errors is not null) return this.ValidationErrors(result.Errors);
+        if (result.ConflictMessage is not null) return Problem(detail: result.ConflictMessage, statusCode: StatusCodes.Status409Conflict);
+        return result.Value!;
     }
 }

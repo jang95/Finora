@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Finora.Api.Data.Entities;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -53,12 +52,8 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
         var account = await CreateAccountAsync(client, "증권 계좌");
         var stock = await CreateAsync(client, Body(account, currentPrice: 72_000m));
 
-        // 거래 API는 다음 단계라 DB에 직접 넣는다. StockCalculatorTests의 시나리오와 같다
-        await AddTradesAsync(stock.Id,
-            (StockTradeType.Buy, "2026-03-02", 10, 70_000, 100, 0),
-            (StockTradeType.Buy, "2026-04-01", 10, 80_000, 120, 0),
-            (StockTradeType.Sell, "2026-05-04", 5, 90_000, 70, 810),
-            (StockTradeType.Buy, "2026-06-01", 5, 60_000, 30, 0));
+        // StockCalculatorTests와 같은 시나리오를 거래 API로 넣는다
+        await AddMainScenarioAsync(client, stock.Id);
 
         var result = Assert.Single(await ListAsync(client));
 
@@ -123,7 +118,7 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
         // 거래가 없으면 옮길 수 있다
         Assert.Equal(second, (await UpdateAsync(client, id, Body(second))).AccountId);
 
-        await AddTradesAsync(id, (StockTradeType.Buy, "2026-03-02", 1, 1_000, 0, 0));
+        await PostTradeAsync(client, id, Trade("Buy", "2026-03-02", quantity: 1, price: 1_000));
         await AssertFieldErrorAsync(await client.PutAsJsonAsync($"/api/stocks/{id}", Body(first)), "accountId");
     }
 
@@ -133,7 +128,7 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
         var client = await _server.RegisterAndLoginAsync();
         var account = await CreateAccountAsync(client, "증권 계좌");
         var id = (await CreateAsync(client, Body(account))).Id;
-        await AddTradesAsync(id, (StockTradeType.Buy, "2026-03-02", 1, 1_000, 0, 0));
+        await PostTradeAsync(client, id, Trade("Buy", "2026-03-02", quantity: 1, price: 1_000));
 
         // 종목이 있는 계좌는 지울 수 없고, 증권이 아닌 종류로 바꿀 수도 없다
         Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"/api/accounts/{account}")).StatusCode);
@@ -150,7 +145,112 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/accounts/{account}")).StatusCode);
     }
 
+    // ---- 매수 / 매도 / 배당 ----
+
+    private record TradeDto(int Id, string Date, string Type, decimal Quantity, decimal Price, decimal Amount, decimal Fee, decimal Tax, string? Memo, decimal NetAmount);
+
+    private record DetailDto(StockDto Stock, List<TradeDto> Trades);
+
+    private static object Trade(string type, string date, decimal? quantity = null, decimal? price = null,
+        decimal? amount = null, decimal? fee = null, decimal? tax = null, string? memo = null) =>
+        new { type, date, quantity, price, amount, fee, tax, memo };
+
+    [Fact]
+    public async Task Detail_ReturnsCalculationAndTradesNewestFirst()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var id = (await CreateAsync(client, Body(await CreateAccountAsync(client, "증권 계좌"), currentPrice: 72_000m))).Id;
+        await AddMainScenarioAsync(client, id);
+        await PostTradeAsync(client, id, Trade("Dividend", "2026-06-20", amount: 7_220, tax: 1_111, memo: " 중간배당 "));
+
+        var detail = (await client.GetFromJsonAsync<DetailDto>($"/api/stocks/{id}"))!;
+
+        Assert.Equal(71_250m, detail.Stock.AveragePrice);
+        Assert.Equal(6_109m, detail.Stock.DividendIncome);
+        Assert.Equal(["2026-06-20", "2026-06-01", "2026-05-04", "2026-04-01", "2026-03-02"], detail.Trades.Select(t => t.Date));
+        // 예수금 변화: 배당 7,220 − 1,111 / 매도 450,000 − 70 − 810 / 매수 −(700,000 + 100)
+        Assert.Equal([6_109m, -300_030m, 449_120m, -800_120m, -700_100m], detail.Trades.Select(t => t.NetAmount));
+        // 배당은 수량·단가를 쓰지 않고, 메모 앞뒤 공백은 지운다
+        Assert.Equal((0m, 0m, "중간배당"), (detail.Trades[0].Quantity, detail.Trades[0].Price, detail.Trades[0].Memo));
+    }
+
+    [Fact]
+    public async Task Sell_CannotExceedHoldingOnThatDate()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var id = (await CreateAsync(client, Body(await CreateAccountAsync(client, "증권 계좌")))).Id;
+        await PostTradeAsync(client, id, Trade("Buy", "2026-03-02", quantity: 10, price: 1_000));
+
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync($"/api/stocks/{id}/trades", Trade("Sell", "2026-03-03", quantity: 11, price: 1_000)), "quantity");
+        // 매수일보다 앞선 날에는 가진 게 없다
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync($"/api/stocks/{id}/trades", Trade("Sell", "2026-03-01", quantity: 1, price: 1_000)), "quantity");
+        // 같은 날 산 뒤에 판 것은 된다 (먼저 입력한 매수 → 나중에 입력한 매도)
+        await PostTradeAsync(client, id, Trade("Sell", "2026-03-02", quantity: 10, price: 1_100));
+        Assert.Equal(0m, (await ListAsync(client))[0].Quantity);
+    }
+
+    [Fact]
+    public async Task UpdateOrDeleteBuy_CannotBreakLaterSell()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var id = (await CreateAsync(client, Body(await CreateAccountAsync(client, "증권 계좌")))).Id;
+        var buy = await PostTradeAsync(client, id, Trade("Buy", "2026-03-02", quantity: 10, price: 1_000));
+        var sell = await PostTradeAsync(client, id, Trade("Sell", "2026-05-04", quantity: 5, price: 1_200));
+
+        // 매수 수량을 3주로 줄이거나, 매수일을 매도 뒤로 옮기면 5월 매도가 보유수량보다 많아진다
+        await AssertFieldErrorAsync(await client.PutAsJsonAsync($"/api/stocks/{id}/trades/{buy.Id}", Trade("Buy", "2026-03-02", quantity: 3, price: 1_000)), "quantity");
+        await AssertFieldErrorAsync(await client.PutAsJsonAsync($"/api/stocks/{id}/trades/{buy.Id}", Trade("Buy", "2026-05-05", quantity: 10, price: 1_000)), "quantity");
+        Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"/api/stocks/{id}/trades/{buy.Id}")).StatusCode);
+        // 실패한 요청은 아무것도 바꾸지 않았다
+        Assert.Equal(5m, (await ListAsync(client))[0].Quantity);
+
+        // 5주로 줄이는 것은 괜찮다. 매도를 먼저 지우면 매수도 지울 수 있다
+        var updated = await client.PutAsJsonAsync($"/api/stocks/{id}/trades/{buy.Id}", Trade("Buy", "2026-03-02", quantity: 5, price: 1_000));
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/stocks/{id}/trades/{sell.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/stocks/{id}/trades/{buy.Id}")).StatusCode);
+        Assert.Empty((await client.GetFromJsonAsync<DetailDto>($"/api/stocks/{id}"))!.Trades);
+    }
+
+    [Fact]
+    public async Task Trade_RejectsInvalidInput()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var id = (await CreateAsync(client, Body(await CreateAccountAsync(client, "증권 계좌")))).Id;
+        var url = $"/api/stocks/{id}/trades";
+
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Buy", "2999-01-01", quantity: 1, price: 1_000)), "date");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Buy", "2026-03-02", quantity: 0, price: 1_000)), "quantity");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Buy", "2026-03-02", quantity: 0.0000001m, price: 1_000)), "quantity");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Buy", "2026-03-02", quantity: 1)), "price");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Buy", "2026-03-02", quantity: 1, price: 1_000, fee: -1)), "fee");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Dividend", "2026-03-02")), "amount");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Dividend", "2026-03-02", amount: 1_000, tax: 1_001)), "tax");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, new { date = "2026-03-02", quantity = 1, price = 1_000 }), "type");
+        // 없는 종목, 그리고 다른 종목의 거래 Id
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/stocks/999999/trades", Trade("Buy", "2026-03-02", quantity: 1, price: 1))).StatusCode);
+        var other = (await CreateAsync(client, Body(await CreateAccountAsync(client, "다른 증권")))).Id;
+        var trade = await PostTradeAsync(client, other, Trade("Buy", "2026-03-02", quantity: 1, price: 1));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/stocks/{id}/trades/{trade.Id}")).StatusCode);
+    }
+
     // ---- 테스트 도우미 ----
+
+    // StockCalculatorTests.MainScenario와 같은 거래 (매수 → 매수 → 일부 매도 → 매수)
+    private static async Task AddMainScenarioAsync(HttpClient client, int stockId)
+    {
+        await PostTradeAsync(client, stockId, Trade("Buy", "2026-03-02", quantity: 10, price: 70_000, fee: 100));
+        await PostTradeAsync(client, stockId, Trade("Buy", "2026-04-01", quantity: 10, price: 80_000, fee: 120));
+        await PostTradeAsync(client, stockId, Trade("Sell", "2026-05-04", quantity: 5, price: 90_000, fee: 70, tax: 810));
+        await PostTradeAsync(client, stockId, Trade("Buy", "2026-06-01", quantity: 5, price: 60_000, fee: 30));
+    }
+
+    private static async Task<TradeDto> PostTradeAsync(HttpClient client, int stockId, object body)
+    {
+        var response = await client.PostAsJsonAsync($"/api/stocks/{stockId}/trades", body);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<TradeDto>())!;
+    }
 
     private static async Task<int> CreateAccountAsync(HttpClient client, string name, string type = "Brokerage")
     {
@@ -175,25 +275,6 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
 
     private static async Task<List<StockDto>> ListAsync(HttpClient client) =>
         (await client.GetFromJsonAsync<List<StockDto>>("/api/stocks"))!;
-
-    // 거래를 DB에 직접 넣는다. 소유자는 종목의 UserId와 같게 (Global Query Filter를 꺼야 종목이 보인다)
-    // params: 인자를 몇 개든 쉼표로 이어 넘길 수 있다 (TypeScript의 ...rest 매개변수와 같음)
-    private async Task AddTradesAsync(int stockId, params (StockTradeType Type, string Date, decimal Quantity, decimal Price, decimal Fee, decimal Tax)[] trades)
-    {
-        await using var db = _server.CreateDb();
-        var userId = (await db.Stocks.IgnoreQueryFilters().SingleAsync(s => s.Id == stockId)).UserId;
-        var now = DateTime.UtcNow;
-        foreach (var t in trades)
-        {
-            db.StockTrades.Add(new StockTrade
-            {
-                UserId = userId, StockId = stockId, Type = t.Type, Date = DateOnly.Parse(t.Date),
-                Quantity = t.Quantity, Price = t.Price, Fee = t.Fee, Tax = t.Tax, CreatedAt = now, UpdatedAt = now,
-            });
-            // 하나씩 저장해서 Id가 넣은 순서대로 매겨지게 한다 (같은 날 거래 순서 = Id 순서)
-            await db.SaveChangesAsync();
-        }
-    }
 
     private static async Task AssertFieldErrorAsync(HttpResponseMessage response, string field)
     {

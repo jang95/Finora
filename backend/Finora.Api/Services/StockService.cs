@@ -7,9 +7,9 @@ using Npgsql;
 
 namespace Finora.Api.Services;
 
-// 주식 종목 등록·수정·삭제와 계산 결과 조회 (결정 D31).
+// 주식 종목 등록·수정·삭제, 매수/매도/배당 기록, 계산 결과 조회 (결정 D31).
 // db.Stocks·db.StockTrades·db.Accounts는 Global Query Filter로 항상 "현재 사용자 것"만 보인다 → 다른 사람의 Id는 404나 입력 오류가 된다.
-public class StockService(FinoraDbContext db, CurrentUser currentUser)
+public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvider time)
 {
     // 등록할 때 비율을 비우면 쓰는 기본값(%): 키움 잔고 화면의 수수료율, 2026년 매도 세금(증권거래세 + 농어촌특별세)
     public const decimal DefaultFeeRate = 0.015m;
@@ -80,7 +80,168 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser)
         return ServiceResult<bool>.Ok(true);
     }
 
+    // 종목 하나 + 거래내역 (최근 거래 먼저). 내 종목이 아니면 404
+    public async Task<ServiceResult<StockDetailResponse>> GetAsync(int id, CancellationToken cancellationToken)
+    {
+        if (!await db.Stocks.AnyAsync(s => s.Id == id, cancellationToken)) return ServiceResult<StockDetailResponse>.NotFound();
+
+        var stock = await GetResponseAsync(id, cancellationToken);
+        var trades = await db.StockTrades.AsNoTracking()
+            .Where(t => t.StockId == id)
+            .OrderByDescending(t => t.Date).ThenByDescending(t => t.Id)
+            .ToListAsync(cancellationToken);
+        return ServiceResult<StockDetailResponse>.Ok(new StockDetailResponse(stock, trades.Select(ToTradeResponse).ToList()));
+    }
+
+    public async Task<ServiceResult<StockTradeResponse>> CreateTradeAsync(int stockId, SaveStockTradeRequest request, CancellationToken cancellationToken)
+    {
+        var stock = await db.Stocks.FirstOrDefaultAsync(s => s.Id == stockId, cancellationToken);
+        if (stock is null) return ServiceResult<StockTradeResponse>.NotFound();
+
+        // 아직 저장하지 않은 새 거래는 Id가 없다. 같은 날 거래 중 "맨 마지막에 입력한 것"으로 보도록 가장 큰 Id를 임시로 준다
+        var candidate = new StockTrade { Id = int.MaxValue, StockId = stockId };
+        if (await CheckTradeAsync(candidate, request, cancellationToken) is { } error)
+            return ServiceResult<StockTradeResponse>.Invalid(error.Field, error.Message);
+
+        var now = DateTime.UtcNow;
+        var trade = new StockTrade { UserId = stock.UserId, StockId = stockId, CreatedAt = now };
+        CopyTradeValues(candidate, trade, now);
+        db.StockTrades.Add(trade);
+        await db.SaveChangesAsync(cancellationToken);
+        return ServiceResult<StockTradeResponse>.Ok(ToTradeResponse(trade));
+    }
+
+    public async Task<ServiceResult<StockTradeResponse>> UpdateTradeAsync(int stockId, int tradeId, SaveStockTradeRequest request, CancellationToken cancellationToken)
+    {
+        // 종목 Id와 거래 Id가 서로 맞아야 한다 (다른 종목의 거래 Id를 섞어 보내면 404)
+        var trade = await db.StockTrades.FirstOrDefaultAsync(t => t.Id == tradeId && t.StockId == stockId, cancellationToken);
+        if (trade is null) return ServiceResult<StockTradeResponse>.NotFound();
+
+        // 고친 값을 바로 trade에 넣지 않고 복사본(candidate)으로 먼저 확인한다. 확인에 실패하면 원래 거래는 그대로다
+        var candidate = new StockTrade { Id = tradeId, StockId = stockId };
+        if (await CheckTradeAsync(candidate, request, cancellationToken) is { } error)
+            return ServiceResult<StockTradeResponse>.Invalid(error.Field, error.Message);
+
+        CopyTradeValues(candidate, trade, DateTime.UtcNow);
+        await db.SaveChangesAsync(cancellationToken);
+        return ServiceResult<StockTradeResponse>.Ok(ToTradeResponse(trade));
+    }
+
+    public async Task<ServiceResult<bool>> DeleteTradeAsync(int stockId, int tradeId, CancellationToken cancellationToken)
+    {
+        var trade = await db.StockTrades.FirstOrDefaultAsync(t => t.Id == tradeId && t.StockId == stockId, cancellationToken);
+        if (trade is null) return ServiceResult<bool>.NotFound();
+
+        // 매수를 지우면 그 뒤의 매도가 "가진 것보다 많이 판 것"이 될 수 있다 → 지우지 않고 409로 알려준다
+        var rest = await db.StockTrades.AsNoTracking().Where(t => t.StockId == stockId && t.Id != tradeId).ToListAsync(cancellationToken);
+        if (StockCalculator.FindOversell(rest) is { } oversell)
+            return ServiceResult<bool>.Conflict($"이 거래를 지우면 {oversell.Date:yyyy-MM-dd} 매도 수량이 그날 보유수량보다 많아집니다. 매도 거래를 먼저 고치거나 지우세요.");
+
+        db.StockTrades.Remove(trade);
+        await db.SaveChangesAsync(cancellationToken);
+        return ServiceResult<bool>.Ok(true);
+    }
+
     // ---- 내부 도우미 ----
+
+    // 요청 값을 검사하고 candidate에 채운다. 그다음 "이 거래가 들어간 뒤의 거래 목록"으로 보유수량을 넘겨 파는지 확인한다.
+    // 문제가 없으면 null
+    private async Task<(string Field, string Message)?> CheckTradeAsync(StockTrade candidate, SaveStockTradeRequest request, CancellationToken cancellationToken)
+    {
+        if (ValidateTrade(request, candidate) is { } error) return error;
+
+        // 이 거래를 뺀 나머지 + 이 거래(새 값). 수정이면 같은 Id의 옛 값 대신 새 값이 들어간다
+        var trades = await db.StockTrades.AsNoTracking()
+            .Where(t => t.StockId == candidate.StockId && t.Id != candidate.Id)
+            .ToListAsync(cancellationToken);
+        trades.Add(candidate);
+
+        return StockCalculator.FindOversell(trades) switch
+        {
+            null => null,
+            // 이 매도 자체가 보유수량보다 많다
+            { } bad when bad.Id == candidate.Id => (nameof(request.Quantity), "그날 보유한 수량보다 많이 팔 수 없습니다."),
+            // 이 거래(예: 매수 날짜·수량)를 바꿨더니 뒤의 다른 매도가 보유수량보다 많아진다
+            { } bad => (nameof(request.Quantity), $"이렇게 바꾸면 {bad.Date:yyyy-MM-dd} 매도 수량이 그날 보유수량보다 많아집니다."),
+        };
+    }
+
+    // 종류별 입력 규칙. 쓰지 않는 칸(배당의 수량·단가, 매수·매도의 배당금)은 0으로 둔다
+    private (string Field, string Message)? ValidateTrade(SaveStockTradeRequest request, StockTrade candidate)
+    {
+        var date = request.Date!.Value;
+        // 앞으로의 거래를 미리 적으면 오늘 보유수량에 바로 들어가 버린다. 일어난 거래만 적는다
+        if (date > KoreaTime.Today(time)) return (nameof(request.Date), "거래일은 오늘까지 선택할 수 있습니다.");
+
+        var type = request.Type!.Value;
+        decimal quantity = 0, price = 0, amount = 0;
+        if (type == StockTradeType.Dividend)
+        {
+            if (request.Amount is not { } dividend) return (nameof(request.Amount), "배당금을 입력하세요.");
+            if (MoneyError(dividend, mustBePositive: true) is { } amountError) return (nameof(request.Amount), amountError);
+            amount = dividend;
+        }
+        else
+        {
+            if (request.Quantity is not { } q) return (nameof(request.Quantity), "수량을 입력하세요.");
+            if (q <= 0) return (nameof(request.Quantity), "수량은 0보다 커야 합니다.");
+            if (q > TransactionService.MaxAmount) return (nameof(request.Quantity), "수량이 너무 큽니다.");
+            // 소수 주(해외 소수점 거래)를 위해 소수 여섯째 자리까지 (DB numeric(18,6))
+            if (q != decimal.Round(q, 6)) return (nameof(request.Quantity), "수량은 소수 여섯째 자리까지 입력할 수 있습니다.");
+
+            if (request.Price is not { } p) return (nameof(request.Price), "단가를 입력하세요.");
+            if (p <= 0) return (nameof(request.Price), "단가는 0보다 커야 합니다.");
+            if (p > TransactionService.MaxAmount) return (nameof(request.Price), "단가가 너무 큽니다.");
+            if (p != decimal.Round(p, 6)) return (nameof(request.Price), "단가는 소수 여섯째 자리까지 입력할 수 있습니다.");
+            // 거래 금액(수량 × 단가)도 상한 안이어야 한다
+            if (q * p > TransactionService.MaxAmount) return (nameof(request.Quantity), "거래 금액이 너무 큽니다.");
+            (quantity, price) = (q, p);
+        }
+
+        var fee = request.Fee ?? 0;
+        var tax = request.Tax ?? 0;
+        if (MoneyError(fee, mustBePositive: false) is { } feeError) return (nameof(request.Fee), feeError);
+        if (MoneyError(tax, mustBePositive: false) is { } taxError) return (nameof(request.Tax), taxError);
+        if (type == StockTradeType.Dividend && tax > amount) return (nameof(request.Tax), "세금이 배당금보다 클 수 없습니다.");
+
+        candidate.Date = date;
+        candidate.Type = type;
+        candidate.Quantity = quantity;
+        candidate.Price = price;
+        candidate.Amount = amount;
+        candidate.Fee = fee;
+        candidate.Tax = tax;
+        candidate.Memo = string.IsNullOrWhiteSpace(request.Memo) ? null : request.Memo.Trim();
+        return null;
+    }
+
+    // 원 단위 금액(배당금·수수료·세금) 공통 규칙. 문제가 없으면 null
+    private static string? MoneyError(decimal value, bool mustBePositive) => value switch
+    {
+        <= 0 when mustBePositive => "금액은 0보다 커야 합니다.",
+        < 0 => "금액은 0 이상이어야 합니다.",
+        > TransactionService.MaxAmount => "금액이 너무 큽니다.",
+        _ when value != decimal.Round(value, 2) => "금액은 소수 둘째 자리까지 입력할 수 있습니다.",
+        _ => null,
+    };
+
+    // 확인을 마친 값(candidate)을 저장할 거래에 옮긴다
+    private static void CopyTradeValues(StockTrade from, StockTrade to, DateTime now)
+    {
+        to.Date = from.Date;
+        to.Type = from.Type;
+        to.Quantity = from.Quantity;
+        to.Price = from.Price;
+        to.Amount = from.Amount;
+        to.Fee = from.Fee;
+        to.Tax = from.Tax;
+        to.Memo = from.Memo;
+        to.UpdatedAt = now;
+    }
+
+    private static StockTradeResponse ToTradeResponse(StockTrade t) => new(
+        t.Id, t.Date, t.Type, t.Quantity, t.Price, t.Amount, t.Fee, t.Tax, t.Memo, StockCalculator.NetAmount(t));
+
 
     // 종목 + 그 거래 → 응답. 보유수량·손익은 저장하지 않고 여기서 매번 계산한다 (결정 D31)
     private static StockResponse ToResponse(Stock stock, IEnumerable<StockTrade> trades)
