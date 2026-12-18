@@ -219,7 +219,7 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
                 .HasForeignKey(x => x.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
             // 종목을 지우면 그 거래내역도 함께 지운다 (저금 → 저금 기록과 같음. 화면에서 한 번 더 묻는다)
-            e.HasOne<Stock>()
+            e.HasOne(x => x.Stock)
                 .WithMany()
                 .HasForeignKey(x => x.StockId)
                 .OnDelete(DeleteBehavior.Cascade);

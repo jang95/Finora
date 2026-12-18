@@ -18,6 +18,9 @@ public class StockTrade
 
     public int StockId { get; set; }
 
+    // 탐색 속성 (Stock.Account 설명 참고). 계좌 잔액을 계산할 때 trade.Stock.AccountId로 "어느 증권 계좌의 거래인지" 찾는다
+    public Stock Stock { get; set; } = null!;
+
     public DateOnly Date { get; set; }
 
     public StockTradeType Type { get; set; }

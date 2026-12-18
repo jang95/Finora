@@ -234,6 +234,57 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
         Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/stocks/{id}/trades/{trade.Id}")).StatusCode);
     }
 
+    // ---- 증권 계좌 예수금 (결정 D31: 매수는 빠지고 매도·배당은 더해진다) ----
+
+    private static async Task<decimal> BalanceAsync(HttpClient client, int accountId) =>
+        (await client.GetFromJsonAsync<JsonElement>("/api/accounts")).EnumerateArray()
+            .Single(a => a.GetProperty("id").GetInt32() == accountId).GetProperty("balance").GetDecimal();
+
+    [Fact]
+    public async Task Balance_FollowsTradeCreateUpdateDelete()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var account = await CreateAccountAsync(client, "증권 계좌", openingBalance: 2_000_000);
+        var bank = await CreateAccountAsync(client, "통장", type: "Bank", openingBalance: 100_000);
+        var id = (await CreateAsync(client, Body(account))).Id;
+
+        await AddMainScenarioAsync(client, id);
+        var dividend = await PostTradeAsync(client, id, Trade("Dividend", "2026-06-20", amount: 7_220, tax: 1_111));
+
+        // 2,000,000 − 700,100 − 800,120 + 449,120 − 300,030 + 6,109 = 654,979. 다른 계좌는 그대로
+        Assert.Equal(654_979m, await BalanceAsync(client, account));
+        Assert.Equal(100_000m, await BalanceAsync(client, bank));
+        Assert.Equal(754_979m, (await client.GetFromJsonAsync<JsonElement>("/api/accounts/summary")).GetProperty("accountTotal").GetDecimal());
+
+        // 매도 단가를 91,000으로 고치면 매도 금액이 5,000 늘어난다
+        var sell = (await client.GetFromJsonAsync<DetailDto>($"/api/stocks/{id}"))!.Trades.Single(t => t.Type == "Sell");
+        var updated = await client.PutAsJsonAsync($"/api/stocks/{id}/trades/{sell.Id}", Trade("Sell", "2026-05-04", quantity: 5, price: 91_000, fee: 70, tax: 810));
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal(659_979m, await BalanceAsync(client, account));
+
+        // 배당을 지우면 세후 6,109가 빠진다
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/stocks/{id}/trades/{dividend.Id}")).StatusCode);
+        Assert.Equal(653_870m, await BalanceAsync(client, account));
+    }
+
+    [Fact]
+    public async Task Balance_IgnoresTradesBeforeOpeningDate_AndRoundsLikeCalculator()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        // 5월 1일 기준 예수금 500,000. 그 전에 산 주식은 이미 기준 금액에 반영되어 있다고 본다
+        var account = await CreateAccountAsync(client, "증권 계좌", openingBalance: 500_000, openingDate: "2026-05-01");
+        var id = (await CreateAsync(client, Body(account))).Id;
+        await PostTradeAsync(client, id, Trade("Buy", "2026-04-01", quantity: 10, price: 1_000));
+        Assert.Equal(500_000m, await BalanceAsync(client, account));
+
+        // 1주 × 0.005원 = 0.005 → 사사오입 0.01 (은행가 반올림이면 0.00). DB 계산과 StockCalculator가 같은 규칙인지 확인한다
+        await PostTradeAsync(client, id, Trade("Buy", "2026-05-01", quantity: 1, price: 0.005m));
+        Assert.Equal(499_999.99m, await BalanceAsync(client, account));
+        Assert.Equal(10_000.01m, (await ListAsync(client))[0].CostBasis);
+        // 보유수량에는 기준일 전 매수도 들어간다
+        Assert.Equal(11m, (await ListAsync(client))[0].Quantity);
+    }
+
     // ---- 테스트 도우미 ----
 
     // StockCalculatorTests.MainScenario와 같은 거래 (매수 → 매수 → 일부 매도 → 매수)
@@ -252,9 +303,10 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
         return (await response.Content.ReadFromJsonAsync<TradeDto>())!;
     }
 
-    private static async Task<int> CreateAccountAsync(HttpClient client, string name, string type = "Brokerage")
+    private static async Task<int> CreateAccountAsync(
+        HttpClient client, string name, string type = "Brokerage", decimal openingBalance = 0, string openingDate = "2026-01-01")
     {
-        var response = await client.PostAsJsonAsync("/api/accounts", new { name, type, openingBalance = 0, openingDate = "2026-01-01" });
+        var response = await client.PostAsJsonAsync("/api/accounts", new { name, type, openingBalance, openingDate });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
     }

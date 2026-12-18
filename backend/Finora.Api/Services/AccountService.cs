@@ -86,7 +86,8 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
     // ---- 내부 도우미 ----
 
     // 계좌 → 응답. 잔액 = 기준 금액 + 기준일부터 오늘까지 이 계좌에 연결된 거래(수입은 더하고 지출은 뺀다) (결정 D30)
-    // - 기준일보다 앞선 거래: 이미 기준 금액에 들어 있다고 본다
+    //   + 증권 계좌라면 그 계좌 종목의 매수·매도·배당 (예수금, 결정 D31. 식은 StockCalculator.NetAmount와 같다)
+    // - 기준일보다 앞선 거래: 이미 기준 금액에 들어 있다고 본다 (주식 거래도 같다. 보유수량 계산에는 그대로 들어간다)
     // - 내일 이후로 적은 거래: 아직 일어나지 않았으므로 그날이 되면 반영된다
     // Select 안의 db.Transactions...Sum은 계좌마다 쿼리를 따로 보내지 않고 SQL 하나의 서브쿼리(안쪽 SELECT)가 된다. 거래가 없으면 0
     private IQueryable<AccountResponse> ToResponses(IQueryable<Account> accounts)
@@ -96,7 +97,15 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
             a.Id, a.Name, a.Type, a.OpeningBalance, a.OpeningDate, a.IsActive,
             a.OpeningBalance + db.Transactions
                 .Where(t => t.AccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= today)
-                .Sum(t => t.Type == TransactionType.Income ? t.Amount : -t.Amount)));
+                .Sum(t => t.Type == TransactionType.Income ? t.Amount : -t.Amount)
+            + db.StockTrades
+                // 탐색 속성 t.Stock → SQL JOIN으로 종목의 계좌를 본다
+                .Where(t => t.Stock.AccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= today)
+                // 매수 −(수량 × 단가 + 수수료) / 매도 +(수량 × 단가 − 수수료 − 세금) / 배당 +(배당금 − 세금 − 수수료)
+                // Math.Round(x, 2)는 PostgreSQL round(x, 2)로 바뀐다. numeric의 round는 사사오입이라 C#의 AwayFromZero와 같다
+                .Sum(t => t.Type == StockTradeType.Buy ? -(Math.Round(t.Quantity * t.Price, 2) + t.Fee)
+                    : t.Type == StockTradeType.Sell ? Math.Round(t.Quantity * t.Price, 2) - t.Fee - t.Tax
+                    : t.Amount - t.Tax - t.Fee)));
     }
 
     private Task<AccountResponse> GetResponseAsync(int id, CancellationToken cancellationToken) =>
