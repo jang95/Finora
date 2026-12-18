@@ -6,7 +6,9 @@ namespace Finora.Api.DTOs;
 // 종목 등록·수정 요청 (POST/PUT /api/stocks, 결정 D31). UserId는 받지 않는다 (인증 정보에서 정한다)
 // - AccountId: 이 종목을 담을 증권 계좌. 내 계좌이고 종류가 증권이어야 한다 (StockService가 확인)
 // - CurrentPrice: 직접 입력한 현재가. 비우면 평가손익을 계산하지 않는다
-// - FeeRate / SellTaxRate: 추정 매도 비용 비율(%). 비우면 등록은 기본값(0.015 / 0.20), 수정은 지금 값 그대로
+// - FeeRate / SellTaxRate: 추정 매도 비용 비율(%). 비우면 등록은 기본값, 수정은 지금 값 그대로
+// - Currency: 거래 통화 (KRW, USD ...). 비우면 KRW. 거래가 생긴 뒤에는 바꿀 수 없다
+// - CurrentExchangeRate: 외화 종목의 지금 환율 (1 외화 = ? 원). 원화 종목은 쓰지 않는다
 // int?·decimal?에 ?를 붙인 이유는 SaveAccountRequest 설명 참고
 public record SaveStockRequest(
     [Required(ErrorMessage = "증권 계좌를 선택하세요.")]
@@ -18,10 +20,17 @@ public record SaveStockRequest(
     string? Symbol,
     decimal? CurrentPrice,
     decimal? FeeRate,
-    decimal? SellTaxRate);
+    decimal? SellTaxRate,
+    [MaxLength(3, ErrorMessage = "통화가 올바르지 않습니다.")]
+    string? Currency = null,
+    decimal? CurrentExchangeRate = null);
 
 // 종목 + 계산 결과 (StockCalculator, 결정 D31). 금액은 모두 Backend가 계산한 값이다
-// 현재가가 없으면 MarketValue·UnrealizedProfit·ReturnRate는 null
+// 현재가가 없으면(외화 종목은 현재 환율까지 없으면) MarketValue·UnrealizedProfit·ReturnRate는 null
+// 단위: CurrentPrice·AveragePrice는 종목 통화(Currency). 그 밖의 금액(매입금액·손익·배당·평가금액)과 수익률은 모두 원화 기준
+// 외화 종목만 (원화 종목은 null):
+// - AverageExchangeRate: 매입환율 = 원화 매입금액 ÷ 외화 매입금액 (보유분을 평균 몇 원에 샀는지)
+// - NativeUnrealizedProfit / NativeReturnRate: 외화 기준 평가손익·수익률 (환율 변화를 뺀 주가만의 손익)
 public record StockResponse(
     int Id,
     int AccountId,
@@ -39,7 +48,12 @@ public record StockResponse(
     decimal DividendIncome,
     decimal? MarketValue,
     decimal? UnrealizedProfit,
-    decimal? ReturnRate);
+    decimal? ReturnRate,
+    string Currency = "KRW",
+    decimal? CurrentExchangeRate = null,
+    decimal? AverageExchangeRate = null,
+    decimal? NativeUnrealizedProfit = null,
+    decimal? NativeReturnRate = null);
 
 // 매수/매도/배당 등록·수정 요청 (POST/PUT /api/stocks/{id}/trades, 결정 D31)
 // - 매수·매도: Quantity(수량), Price(주당 단가) 필수. Amount는 쓰지 않는다
@@ -48,6 +62,8 @@ public record StockResponse(
 // - RecordAsIncome, CategoryId: 배당일 때만 쓴다 (SaveSavingEntryRequest의 이자와 같은 방식)
 //   RecordAsIncome — 가계부 수입(세후)으로도 기록할지 (비우면 켬)
 //   CategoryId — 그 수입의 카테고리. 비우면 내 "배당" 수입 카테고리 (수정할 때는 지금 카테고리 유지)
+// - 수량 외의 금액(단가·배당금·수수료·세금)은 종목 통화로 적는다
+// - ExchangeRate: 외화 종목은 필수 (그 거래의 환율, 1 외화 = ? 원). 원화 종목은 쓰지 않는다
 public record SaveStockTradeRequest(
     [Required(ErrorMessage = "날짜를 입력하세요.")]
     DateOnly? Date,
@@ -62,10 +78,12 @@ public record SaveStockTradeRequest(
     [MaxLength(100, ErrorMessage = "메모는 100자 이하로 입력하세요.")]
     string? Memo,
     bool? RecordAsIncome = null,
-    int? CategoryId = null);
+    int? CategoryId = null,
+    decimal? ExchangeRate = null);
 
-// 거래 한 건. NetAmount: 이 거래로 증권 계좌 현금(예수금)이 바뀐 금액 (Backend 계산)
+// 거래 한 건. NetAmount: 이 거래로 증권 계좌 현금(예수금)이 바뀐 원화 금액 (Backend 계산)
 //   매수 −(수량 × 단가 + 수수료) / 매도 +(수량 × 단가 − 수수료 − 세금) / 배당 +(배당금 − 세금 − 수수료)
+//   외화 종목은 이 외화 금액 × 거래 환율(ExchangeRate)
 public record StockTradeResponse(
     int Id,
     DateOnly Date,
@@ -79,7 +97,8 @@ public record StockTradeResponse(
     decimal NetAmount,
     int? TransactionId,
     int? CategoryId,
-    string? CategoryName);
+    string? CategoryName,
+    decimal? ExchangeRate = null);
 
 // GET /api/stocks/{id} — 종목 + 계산 결과 + 거래내역 (최근 거래 먼저)
 public record StockDetailResponse(StockResponse Stock, List<StockTradeResponse> Trades);

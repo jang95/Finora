@@ -20,8 +20,15 @@ public class Stock
     // 종목코드 (예: 6자리 숫자). 선택. 시세 API를 붙일 때(Phase 11) 이 값으로 찾는다
     public string? Symbol { get; set; }
 
-    // 직접 입력한 현재가. 모르면 null (평가손익을 계산하지 않는다)
+    // 거래 통화 (ISO 4217 세 글자: KRW, USD, JPY ...). 현재가·단가·수수료·세금·배당금은 이 통화로 적는다.
+    // 거래가 생긴 뒤에는 바꿀 수 없다 (적어 둔 금액의 단위가 통째로 바뀌므로)
+    public string Currency { get; set; } = "KRW";
+
+    // 직접 입력한 현재가 (Currency 통화). 모르면 null (평가손익을 계산하지 않는다)
     public decimal? CurrentPrice { get; set; }
+
+    // 외화 종목의 지금 환율 (1 외화 = ? 원). 평가금액을 원화로 바꿀 때 쓴다. 원화 종목은 항상 null
+    public decimal? CurrentExchangeRate { get; set; }
 
     // 현재가를 마지막으로 바꾼 시각 (UTC). 화면에 "○○ 기준"으로 보여준다
     public DateTime? PriceUpdatedAt { get; set; }

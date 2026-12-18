@@ -183,6 +183,9 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
             e.Property(x => x.Symbol).HasMaxLength(20);
             // 주식 단가는 numeric(18,6) (계획서 8장 공통 규칙). 해외 주식은 소수 넷째 자리 가격도 있다
             e.Property(x => x.CurrentPrice).HasPrecision(18, 6);
+            // HasDefaultValue: 이미 있는 종목(원화)에도 값이 들어가게 Migration이 기본값 KRW로 칸을 만든다
+            e.Property(x => x.Currency).HasMaxLength(3).HasDefaultValue("KRW");
+            e.Property(x => x.CurrentExchangeRate).HasPrecision(18, 4);
             // numeric(6,4): 0.0150%처럼 소수 넷째 자리까지 (최대 99.9999)
             e.Property(x => x.FeeRate).HasPrecision(6, 4);
             e.Property(x => x.SellTaxRate).HasPrecision(6, 4);
@@ -210,6 +213,7 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
             e.Property(x => x.Amount).HasPrecision(18, 2);
             e.Property(x => x.Fee).HasPrecision(18, 2);
             e.Property(x => x.Tax).HasPrecision(18, 2);
+            e.Property(x => x.ExchangeRate).HasPrecision(18, 4);
             e.Property(x => x.Memo).HasMaxLength(100);
             // 종목 하나의 거래를 모아 계산하므로 StockId로 찾는다. 기간 조회(통계)용으로 (UserId, Date)도 둔다
             e.HasIndex(x => x.StockId);

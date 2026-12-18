@@ -42,6 +42,10 @@ public class StockTrade
 
     public string? Memo { get; set; }
 
+    // 외화 종목의 거래 시점 환율 (1 외화 = ? 원). 예수금(원화)·가계부 배당 수입·원화 매입금액을 이 환율로 계산한다.
+    // 원화 종목은 null (= 1로 계산). 나중에 환율이 바뀌어도 그때 실제로 바꾼 금액이 남도록 거래마다 저장한다 (결정 D31)
+    public decimal? ExchangeRate { get; set; }
+
     // 배당을 가계부 수입(세후)으로 함께 기록했을 때 그 거래 (결정 D31). 매수·매도는 항상 null
     // 그 수입 거래는 계좌를 연결하지 않는다: 배당금은 이미 증권 계좌 예수금(NetAmount)에 들어가서, 계좌에도 더하면 두 번 센다
     public int? TransactionId { get; set; }

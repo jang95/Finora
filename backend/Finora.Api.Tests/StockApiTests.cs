@@ -18,11 +18,14 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
         int Id, int AccountId, string AccountName, string Name, string? Symbol,
         decimal? CurrentPrice, DateTime? PriceUpdatedAt, decimal FeeRate, decimal SellTaxRate,
         decimal Quantity, decimal AveragePrice, decimal CostBasis, decimal RealizedProfit, decimal DividendIncome,
-        decimal? MarketValue, decimal? UnrealizedProfit, decimal? ReturnRate);
+        decimal? MarketValue, decimal? UnrealizedProfit, decimal? ReturnRate,
+        string Currency = "KRW", decimal? CurrentExchangeRate = null, decimal? AverageExchangeRate = null,
+        decimal? NativeUnrealizedProfit = null, decimal? NativeReturnRate = null);
 
     private static object Body(int accountId, string name = "가짜전자", string? symbol = null,
-        decimal? currentPrice = null, decimal? feeRate = null, decimal? sellTaxRate = null) =>
-        new { accountId, name, symbol, currentPrice, feeRate, sellTaxRate };
+        decimal? currentPrice = null, decimal? feeRate = null, decimal? sellTaxRate = null,
+        string? currency = null, decimal? currentExchangeRate = null) =>
+        new { accountId, name, symbol, currentPrice, feeRate, sellTaxRate, currency, currentExchangeRate };
 
     [Fact]
     public async Task Create_UsesDefaultRatesAndStartsEmpty()
@@ -174,14 +177,72 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
     // ---- 매수 / 매도 / 배당 ----
 
     private record TradeDto(int Id, string Date, string Type, decimal Quantity, decimal Price, decimal Amount, decimal Fee, decimal Tax, string? Memo, decimal NetAmount,
-        int? TransactionId = null, int? CategoryId = null, string? CategoryName = null);
+        int? TransactionId = null, int? CategoryId = null, string? CategoryName = null, decimal? ExchangeRate = null);
 
     private record DetailDto(StockDto Stock, List<TradeDto> Trades);
 
     private static object Trade(string type, string date, decimal? quantity = null, decimal? price = null,
         decimal? amount = null, decimal? fee = null, decimal? tax = null, string? memo = null,
-        bool? recordAsIncome = null, int? categoryId = null) =>
-        new { type, date, quantity, price, amount, fee, tax, memo, recordAsIncome, categoryId };
+        bool? recordAsIncome = null, int? categoryId = null, decimal? exchangeRate = null) =>
+        new { type, date, quantity, price, amount, fee, tax, memo, recordAsIncome, categoryId, exchangeRate };
+
+    // ---- 외화 종목 (결정 D31 ⑥: 거래마다 환율 저장, 원화 기준 손익에 환차익 포함) ----
+
+    [Fact]
+    public async Task ForeignStock_CalculatesInBothCurrencies()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var account = await CreateAccountAsync(client, "증권 계좌", openingBalance: 10_000_000);
+        // 가짜 미국 종목. 비율을 비우면 외화 기본값(수수료 0.25%, 매도 세금 0%)
+        var stock = await CreateAsync(client, Body(account, name: "가짜애플", currency: "usd", currentPrice: 210m, currentExchangeRate: 1_400m));
+        Assert.Equal(("USD", 0.25m, 0m), (stock.Currency, stock.FeeRate, stock.SellTaxRate));
+
+        await PostTradeAsync(client, stock.Id, Trade("Buy", "2026-03-02", quantity: 10, price: 200, fee: 5, exchangeRate: 1_300));
+        await PostTradeAsync(client, stock.Id, Trade("Sell", "2026-05-04", quantity: 4, price: 220, fee: 2.2m, exchangeRate: 1_350));
+        var dividend = await PostTradeAsync(client, stock.Id, Trade("Dividend", "2026-06-20", amount: 10, tax: 1.5m, exchangeRate: 1_380));
+
+        var result = Assert.Single(await ListAsync(client));
+        // 달러 기준: 6주, 평균 $200. 평가 6 × 210 = 1,260 − 매입 1,200 − 남은 매수 수수료 3 − 추정 매도 수수료 3.15(센트까지) = 53.85
+        Assert.Equal((6m, 200m, 53.85m, 4.49m), (result.Quantity, result.AveragePrice, result.NativeUnrealizedProfit, result.NativeReturnRate));
+        // 원화 기준: 매입 10주 × 200 × 1,300 = 2,600,000 → 4주 판 뒤 1,560,000 (매입환율 1,300)
+        //   실현 = 4 × 220 × 1,350(1,188,000) − 1,040,000 − 매수 수수료 2,600 − 매도 수수료 2.2 × 1,350(2,970) = 142,430
+        //   평가 = 6 × 210 × 1,400 = 1,764,000. 평가손익 = 1,764,000 − 1,560,000 − 3,900 − 4,410(0.25%, 원 미만 버림) = 195,690
+        Assert.Equal((1_560_000m, 1_300m, 142_430m, 1_764_000m, 195_690m, 12.54m),
+            (result.CostBasis, result.AverageExchangeRate, result.RealizedProfit, result.MarketValue, result.UnrealizedProfit, result.ReturnRate));
+        // 배당 (10 − 1.5) × 1,380 = 11,730원. 가계부 수입도 원화
+        Assert.Equal(11_730m, result.DividendIncome);
+        Assert.Equal((11_730m, 1_380m), (dividend.NetAmount, dividend.ExchangeRate));
+        Assert.Equal(11_730m, (await LedgerAsync(dividend.TransactionId))!.Amount);
+
+        // 예수금: 10,000,000 − (2,000 + 5) × 1,300 + (880 − 2.2) × 1,350 + 11,730 = 8,590,260
+        Assert.Equal(8_590_260m, await BalanceAsync(client, account));
+    }
+
+    [Fact]
+    public async Task ForeignStock_ValidatesCurrencyAndRates()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var account = await CreateAccountAsync(client, "증권 계좌");
+
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync("/api/stocks", Body(account, currency: "XYZ")), "currency");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync("/api/stocks", Body(account, currency: "USD", currentExchangeRate: 0)), "currentExchangeRate");
+
+        var usd = await CreateAsync(client, Body(account, name: "가짜애플", currency: "USD"));
+        var url = $"/api/stocks/{usd.Id}/trades";
+        // 외화 거래는 환율이 필수
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Buy", "2026-03-02", quantity: 1, price: 100)), "exchangeRate");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Buy", "2026-03-02", quantity: 1, price: 100, exchangeRate: 1_300.12345m)), "exchangeRate");
+        await PostTradeAsync(client, usd.Id, Trade("Buy", "2026-03-02", quantity: 1, price: 100, exchangeRate: 1_300));
+        // 거래가 생긴 뒤에는 통화를 바꿀 수 없다. 통화를 비워 보내면 지금 통화(USD) 유지
+        await AssertFieldErrorAsync(await client.PutAsJsonAsync($"/api/stocks/{usd.Id}", Body(account, name: "가짜애플", currency: "KRW")), "currency");
+        Assert.Equal("USD", (await UpdateAsync(client, usd.Id, Body(account, name: "가짜애플 2"))).Currency);
+
+        // 원화 종목에 환율을 보내면 버린다 (원화는 환율 1)
+        var krw = await CreateAsync(client, Body(account, name: "가짜전자", currentExchangeRate: 1_300m));
+        Assert.Null(krw.CurrentExchangeRate);
+        var trade = await PostTradeAsync(client, krw.Id, Trade("Buy", "2026-03-02", quantity: 1, price: 1_000, exchangeRate: 1_300));
+        Assert.Equal((-1_000m, (decimal?)null), (trade.NetAmount, trade.ExchangeRate));
+    }
 
     [Fact]
     public async Task Detail_ReturnsCalculationAndTradesNewestFirst()

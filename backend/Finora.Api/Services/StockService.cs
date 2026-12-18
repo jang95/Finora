@@ -15,6 +15,16 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
     public const decimal DefaultFeeRate = 0.015m;
     public const decimal DefaultSellTaxRate = 0.20m;
 
+    // 외화 종목의 기본 비율(%). 해외주식 수수료는 증권사·이벤트마다 달라서(키움 기본 0.25%) 종목 등록 때 고치게 한다.
+    // 미국 주식은 국내 증권거래세가 없어서 매도 세금 0 (양도소득세는 연간 합산이라 종목 평가손익에 넣지 않는다)
+    public const decimal DefaultForeignFeeRate = 0.25m;
+    public const decimal DefaultForeignSellTaxRate = 0m;
+
+    private const string Krw = "KRW";
+
+    // 받을 수 있는 통화. 화면의 선택 목록과 같다
+    private static readonly HashSet<string> SupportedCurrencies = [Krw, "USD", "JPY", "EUR", "CNY", "HKD"];
+
     private const string DuplicateNameMessage = "이 계좌에 같은 이름의 종목이 이미 있습니다.";
 
     // 배당 수입의 기본 카테고리 이름 (DefaultCategories, Migration AddStockDividendIncome이 넣는다)
@@ -71,8 +81,9 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         {
             // 소유자는 요청 값이 아니라 인증 정보에서 정한다. (CLAUDE.md 규칙)
             UserId = currentUser.Id ?? throw new InvalidOperationException("로그인한 사용자가 없습니다."),
-            FeeRate = DefaultFeeRate,
-            SellTaxRate = DefaultSellTaxRate,
+            // 비율을 비워 보내면 쓰는 기본값. 외화 종목은 국내 주식과 수수료·세금이 달라서 따로 둔다
+            FeeRate = IsKrw(request.Currency) ? DefaultFeeRate : DefaultForeignFeeRate,
+            SellTaxRate = IsKrw(request.Currency) ? DefaultSellTaxRate : DefaultForeignSellTaxRate,
             CreatedAt = now,
         };
         Apply(stock, request, now);
@@ -138,7 +149,7 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
 
         // 아직 저장하지 않은 새 거래는 Id가 없다. 같은 날 거래 중 "맨 마지막에 입력한 것"으로 보도록 가장 큰 Id를 임시로 준다
         var candidate = new StockTrade { Id = int.MaxValue, StockId = stockId };
-        if (await CheckTradeAsync(candidate, request, cancellationToken) is { } error)
+        if (await CheckTradeAsync(candidate, request, stock.Currency, cancellationToken) is { } error)
             return ServiceResult<StockTradeResponse>.Invalid(error.Field, error.Message);
 
         var now = DateTime.UtcNow;
@@ -167,7 +178,7 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
 
         // 고친 값을 바로 trade에 넣지 않고 복사본(candidate)으로 먼저 확인한다. 확인에 실패하면 원래 거래는 그대로다
         var candidate = new StockTrade { Id = tradeId, StockId = stockId };
-        if (await CheckTradeAsync(candidate, request, cancellationToken) is { } error)
+        if (await CheckTradeAsync(candidate, request, trade.Stock.Currency, cancellationToken) is { } error)
             return ServiceResult<StockTradeResponse>.Invalid(error.Field, error.Message);
 
         // "가계부 수입으로도 기록"을 보내지 않았을 때의 기본값: 지금 연결 상태를 유지한다.
@@ -223,7 +234,8 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
     // 수입 거래의 계좌(AccountId)는 비워 둔다: 배당금은 이미 증권 계좌 예수금에 들어가서, 계좌에도 더하면 두 번 센다
     private async Task<string?> SyncDividendIncomeAsync(StockTrade trade, string stockName, SaveStockTradeRequest request, bool recordByDefault, DateTime now, CancellationToken cancellationToken)
     {
-        var afterTax = StockCalculator.NetAmount(trade);
+        // 가계부는 원화로 적는다. 외화 배당은 받은 날 환율로 바꾼 금액 (원화 종목은 그대로)
+        var afterTax = StockCalculator.NetAmountKrw(trade);
         var wantsIncome = trade.Type == StockTradeType.Dividend && (request.RecordAsIncome ?? recordByDefault) && afterTax > 0;
         if (!wantsIncome)
         {
@@ -285,9 +297,9 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
 
     // 요청 값을 검사하고 candidate에 채운다. 그다음 "이 거래가 들어간 뒤의 거래 목록"으로 보유수량을 넘겨 파는지 확인한다.
     // 문제가 없으면 null
-    private async Task<(string Field, string Message)?> CheckTradeAsync(StockTrade candidate, SaveStockTradeRequest request, CancellationToken cancellationToken)
+    private async Task<(string Field, string Message)?> CheckTradeAsync(StockTrade candidate, SaveStockTradeRequest request, string currency, CancellationToken cancellationToken)
     {
-        if (ValidateTrade(request, candidate) is { } error) return error;
+        if (ValidateTrade(request, candidate, currency) is { } error) return error;
 
         // 이 거래를 뺀 나머지 + 이 거래(새 값). 수정이면 같은 Id의 옛 값 대신 새 값이 들어간다
         var trades = await db.StockTrades.AsNoTracking()
@@ -306,7 +318,7 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
     }
 
     // 종류별 입력 규칙. 쓰지 않는 칸(배당의 수량·단가, 매수·매도의 배당금)은 0으로 둔다
-    private (string Field, string Message)? ValidateTrade(SaveStockTradeRequest request, StockTrade candidate)
+    private (string Field, string Message)? ValidateTrade(SaveStockTradeRequest request, StockTrade candidate, string currency)
     {
         var date = request.Date!.Value;
         // 앞으로의 거래를 미리 적으면 오늘 보유수량에 바로 들어가 버린다. 일어난 거래만 적는다
@@ -346,8 +358,21 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         if (type == StockTradeType.Buy && tax != 0) return (nameof(request.Tax), "매수에는 세금을 입력하지 않습니다.");
         if (type == StockTradeType.Dividend && tax + fee > amount) return (nameof(request.Tax), "세금이 배당금보다 클 수 없습니다.");
 
+        // 외화 종목은 그 거래의 환율이 있어야 예수금(원화)을 계산할 수 있다. 원화 종목은 환율을 저장하지 않는다
+        decimal? exchangeRate = null;
+        if (!IsKrw(currency))
+        {
+            if (request.ExchangeRate is not { } rate) return (nameof(request.ExchangeRate), "거래 환율을 입력하세요.");
+            if (ExchangeRateError(rate) is { } rateError) return (nameof(request.ExchangeRate), rateError);
+            // 원화로 바꾼 거래 금액도 상한 안이어야 한다 (가계부 금액·계좌 잔액이 원화라서)
+            var foreignAmount = type == StockTradeType.Dividend ? amount : quantity * price;
+            if (foreignAmount * rate >= TransactionService.MaxAmount) return (nameof(request.ExchangeRate), "원화로 바꾼 거래 금액이 너무 큽니다.");
+            exchangeRate = rate;
+        }
+
         candidate.Date = date;
         candidate.Type = type;
+        candidate.ExchangeRate = exchangeRate;
         candidate.Quantity = quantity;
         candidate.Price = price;
         candidate.Amount = amount;
@@ -378,23 +403,45 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         to.Fee = from.Fee;
         to.Tax = from.Tax;
         to.Memo = from.Memo;
+        to.ExchangeRate = from.ExchangeRate;
         to.UpdatedAt = now;
     }
 
     private static StockTradeResponse ToTradeResponse(StockTrade t) => new(
-        t.Id, t.Date, t.Type, t.Quantity, t.Price, t.Amount, t.Fee, t.Tax, t.Memo, StockCalculator.NetAmount(t),
-        t.TransactionId, t.Transaction?.CategoryId, t.Transaction?.Category?.Name);
+        t.Id, t.Date, t.Type, t.Quantity, t.Price, t.Amount, t.Fee, t.Tax, t.Memo, StockCalculator.NetAmountKrw(t),
+        t.TransactionId, t.Transaction?.CategoryId, t.Transaction?.Category?.Name, t.ExchangeRate);
 
 
     // 종목 + 그 거래 → 응답. 보유수량·손익은 저장하지 않고 여기서 매번 계산한다 (결정 D31)
     private static StockResponse ToResponse(Stock stock, IEnumerable<StockTrade> trades)
     {
-        var c = StockCalculator.Calculate(trades, stock.CurrentPrice, new StockCostRates(stock.FeeRate, stock.SellTaxRate));
+        var rates = new StockCostRates(stock.FeeRate, stock.SellTaxRate);
+        var list = trades.ToList();
+        // 종목 통화 그대로 계산: 보유수량·평균매수가 (외화면 달러 등 기준 손익도)
+        var native = StockCalculator.Calculate(list, stock.CurrentPrice, rates, IsKrw(stock.Currency) ? 0 : 2);
+        if (IsKrw(stock.Currency))
+        {
+            return new StockResponse(
+                stock.Id, stock.AccountId, stock.Account.Name, stock.Name, stock.Symbol,
+                stock.CurrentPrice, stock.PriceUpdatedAt, stock.FeeRate, stock.SellTaxRate,
+                native.Quantity, native.AveragePrice, native.CostBasis, native.RealizedProfit, native.DividendIncome,
+                native.MarketValue, native.UnrealizedProfit, native.ReturnRate);
+        }
+
+        // 외화 종목: 거래를 그때 환율로 원화로 바꿔 한 번 더 계산한다 → 매입금액·손익이 원화(환차익 포함)
+        // 원화 현재가 = 외화 현재가 × 지금 환율. 둘 중 하나라도 모르면 평가하지 않는다
+        var krwPrice = stock.CurrentPrice * stock.CurrentExchangeRate;
+        var krw = StockCalculator.Calculate(StockCalculator.ToKrw(list), krwPrice, rates);
+        // 매입환율 = 원화 매입금액 ÷ 외화 매입금액. 다 팔았으면(0) 없음
+        decimal? averageRate = native.CostBasis == 0 ? null : Math.Round(krw.CostBasis / native.CostBasis, 4, MidpointRounding.AwayFromZero);
         return new StockResponse(
             stock.Id, stock.AccountId, stock.Account.Name, stock.Name, stock.Symbol,
             stock.CurrentPrice, stock.PriceUpdatedAt, stock.FeeRate, stock.SellTaxRate,
-            c.Quantity, c.AveragePrice, c.CostBasis, c.RealizedProfit, c.DividendIncome,
-            c.MarketValue, c.UnrealizedProfit, c.ReturnRate);
+            native.Quantity, native.AveragePrice, krw.CostBasis, krw.RealizedProfit, krw.DividendIncome,
+            krwPrice is null ? null : krw.MarketValue,
+            krwPrice is null ? null : krw.UnrealizedProfit,
+            krwPrice is null ? null : krw.ReturnRate,
+            stock.Currency, stock.CurrentExchangeRate, averageRate, native.UnrealizedProfit, native.ReturnRate);
     }
 
     private async Task<StockResponse> GetResponseAsync(int id, CancellationToken cancellationToken)
@@ -425,9 +472,15 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         // 공백만 적었으면 없는 것(null)으로 저장한다
         stock.Symbol = string.IsNullOrWhiteSpace(request.Symbol) ? null : request.Symbol.Trim();
         // 현재가가 바뀔 때만 "언제 기준 가격인지"를 새로 적는다. 이름만 고쳐도 시각이 바뀌면 헷갈린다
-        if (stock.CurrentPrice != request.CurrentPrice)
+        // 비워 보내면 지금 통화 유지 (등록이면 Stock의 기본값 KRW)
+        stock.Currency = EffectiveCurrency(request, stock);
+        // 원화 종목은 환율이 없다 (보내도 버린다)
+        var currentRate = IsKrw(stock.Currency) ? null : request.CurrentExchangeRate;
+        // 현재가나 환율이 바뀔 때만 "언제 기준 가격인지"를 새로 적는다
+        if (stock.CurrentPrice != request.CurrentPrice || stock.CurrentExchangeRate != currentRate)
         {
             stock.CurrentPrice = request.CurrentPrice;
+            stock.CurrentExchangeRate = currentRate;
             stock.PriceUpdatedAt = request.CurrentPrice is null ? null : now;
         }
         stock.FeeRate = request.FeeRate ?? stock.FeeRate;
@@ -466,12 +519,40 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
             if (price != decimal.Round(price, 6)) return (nameof(request.CurrentPrice), "현재가는 소수 여섯째 자리까지 입력할 수 있습니다.");
         }
 
+        var currency = EffectiveCurrency(request, existing);
+        if (!SupportedCurrencies.Contains(currency)) return (nameof(request.Currency), "지원하지 않는 통화입니다.");
+        // 통화를 바꾸면 적어 둔 단가·수수료가 통째로 다른 돈이 된다
+        if (existing is not null && existing.Currency != currency
+            && await db.StockTrades.AnyAsync(t => t.StockId == existing.Id, cancellationToken))
+            return (nameof(request.Currency), "거래가 있는 종목은 통화를 바꿀 수 없습니다.");
+        if (!IsKrw(currency) && request.CurrentExchangeRate is { } currentRate && ExchangeRateError(currentRate) is { } currentRateError)
+            return (nameof(request.CurrentExchangeRate), currentRateError);
+
         if (RateError(request.FeeRate, "수수료율") is { } feeError) return (nameof(request.FeeRate), feeError);
         if (RateError(request.SellTaxRate, "매도 세금률") is { } taxError) return (nameof(request.SellTaxRate), taxError);
         return null;
     }
 
     // 비율(%)은 0~10, 소수 넷째 자리까지 (DB numeric(6,4)). 10%를 넘는 수수료·세금은 입력 실수로 본다
+    // 통화 이름 정리: 비우면 KRW, 소문자도 받는다 (" usd " → "USD")
+    private static string NormalizeCurrency(string? currency) =>
+        string.IsNullOrWhiteSpace(currency) ? Krw : currency.Trim().ToUpperInvariant();
+
+    private static bool IsKrw(string? currency) => NormalizeCurrency(currency) == Krw;
+
+    // 요청의 통화. 비워 보냈으면 지금 종목의 통화(등록이면 KRW)
+    private static string EffectiveCurrency(SaveStockRequest request, Stock? existing) =>
+        request.Currency is null ? existing?.Currency ?? Krw : NormalizeCurrency(request.Currency);
+
+    // 환율(1 외화 = ? 원): 0보다 크고 10만 원 미만, 소수 넷째 자리까지 (DB numeric(18,4))
+    private static string? ExchangeRateError(decimal rate) => rate switch
+    {
+        <= 0 => "환율은 0보다 커야 합니다.",
+        >= 100_000 => "환율이 너무 큽니다.",
+        _ when rate != decimal.Round(rate, 4) => "환율은 소수 넷째 자리까지 입력할 수 있습니다.",
+        _ => null,
+    };
+
     private static string? RateError(decimal? rate, string label) => rate switch
     {
         null => null,

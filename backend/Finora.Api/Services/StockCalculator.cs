@@ -54,8 +54,9 @@ public static class StockCalculator
     // trades: 종목 하나의 거래 전부 (순서는 상관없다 — 안에서 날짜, 같은 날이면 Id 순으로 정렬한다)
     // currentPrice: 직접 입력한 현재가. 모르면 null → 평가금액·평가손익·수익률도 null
     // rates: 평가손익에서 뺄 추정 매도 수수료·세금의 비율
+    // estimateDecimals: 추정 매도 수수료·세금을 몇째 자리까지 남기고 버릴지. 원화는 0(원 미만 버림), 달러 같은 외화는 2(센트까지)
     // 보유수량보다 많이 파는 거래가 있으면 InvalidOperationException. 저장 전에 FindOversell로 먼저 막는다
-    public static StockCalculation Calculate(IEnumerable<StockTrade> trades, decimal? currentPrice, StockCostRates rates)
+    public static StockCalculation Calculate(IEnumerable<StockTrade> trades, decimal? currentPrice, StockCostRates rates, int estimateDecimals = 0)
     {
         decimal quantity = 0, cost = 0, remainingBuyFee = 0;
         decimal realized = 0, dividend = 0, totalFee = 0, totalTax = 0;
@@ -107,8 +108,8 @@ public static class StockCalculator
         {
             marketValue = Money(quantity * price);
             // 추정치라 원 미만은 버린다 (Math.Floor). 실제 증권사 수수료 끝자리 처리와 몇 원 다를 수 있다
-            sellFee = Math.Floor(marketValue.Value * rates.FeeRate / 100);
-            sellTax = Math.Floor(marketValue.Value * rates.SellTaxRate / 100);
+            sellFee = Floor(marketValue.Value * rates.FeeRate / 100, estimateDecimals);
+            sellTax = Floor(marketValue.Value * rates.SellTaxRate / 100, estimateDecimals);
             unrealized = marketValue - cost - remainingBuyFee - sellFee - sellTax;
             // 수익률(%) = 평가손익 ÷ 매입금액 × 100. 매입금액이 0(다 팔았음)이면 의미가 없어서 null
             returnRate = cost == 0 ? null : Money(unrealized.Value / cost * 100);
@@ -151,6 +152,30 @@ public static class StockCalculator
         _ => trade.Amount - trade.Tax - trade.Fee,
     };
 
+    // ---- 외화 종목 (결정 D31 ⑥) ----
+    // 외화 거래는 거래마다 그때의 환율(ExchangeRate, 1 외화 = ? 원)을 저장한다. 원화 종목은 null → 1로 계산한다.
+
+    // 거래 한 건으로 증권 계좌 예수금(원화)이 바뀐 금액 = 외화 금액(NetAmount) × 그 거래의 환율.
+    // 증권 계좌 잔액(AccountService의 SQL)과 가계부 배당 수입이 이 값을 쓴다 (원화 종목은 NetAmount 그대로)
+    public static decimal NetAmountKrw(StockTrade trade) =>
+        trade.ExchangeRate is { } rate ? Money(NetAmount(trade) * rate) : NetAmount(trade);
+
+    // 거래를 원화로 바꾼 복사본. 이것을 Calculate에 넣으면 원화 기준 매입금액·실현손익·평가손익이 나온다.
+    // 매입 때 환율과 팔 때 환율이 다르면 그 차이(환차익·환차손)가 손익에 들어간다 (키움 해외주식 "원화 환산" 손익과 같은 생각)
+    // 단가는 반올림하지 않고(수량을 곱할 때 Calculate가 반올림), 수수료·세금·배당금은 원 단위 금액이라 소수 둘째 자리로 반올림한다
+    public static IEnumerable<StockTrade> ToKrw(IEnumerable<StockTrade> trades) => trades.Select(t =>
+    {
+        var rate = t.ExchangeRate ?? 1;
+        return new StockTrade
+        {
+            Id = t.Id, StockId = t.StockId, Date = t.Date, Type = t.Type, Quantity = t.Quantity,
+            Price = t.Price * rate,
+            Amount = Money(t.Amount * rate),
+            Fee = Money(t.Fee * rate),
+            Tax = Money(t.Tax * rate),
+        };
+    });
+
     // 같은 날 거래는 입력한 순서(Id)대로. 같은 날 사고 팔았을 때 "산 다음 판 것"으로 계산된다
     private static IEnumerable<StockTrade> Ordered(IEnumerable<StockTrade> trades) =>
         trades.OrderBy(t => t.Date).ThenBy(t => t.Id);
@@ -158,4 +183,11 @@ public static class StockCalculator
     // 소수 둘째 자리 반올림 (DB numeric(18,2)과 같은 자리). AwayFromZero = 우리가 아는 사사오입.
     // C#의 Math.Round 기본값은 "은행가 반올림"(0.125 → 0.12, 짝수 쪽으로)이라 명시한다
     private static decimal Money(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
+
+    // decimals째 자리 아래를 버린다. 12.349 (2) → 12.34, 1234.9 (0) → 1234
+    private static decimal Floor(decimal value, int decimals)
+    {
+        var scale = decimals switch { 0 => 1m, 1 => 10m, _ => 100m };
+        return Math.Floor(value * scale) / scale;
+    }
 }
