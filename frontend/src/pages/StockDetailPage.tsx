@@ -25,7 +25,15 @@ import {
 } from '@/services/stockService'
 import { transactionsQueryKey } from '@/services/transactionService'
 import { TRADE_TYPE_LABELS, type Stock, type StockInput, type StockTrade, type StockTradeInput, type StockTradeType } from '@/types/stock'
-import { formatDate, formatDecimal, formatMoney, formatPercent, formatQuantity } from '@/utils/format'
+import {
+  formatDate,
+  formatExchangeRate,
+  formatMoney,
+  formatPercent,
+  formatPrice,
+  formatQuantity,
+  formatSignedPrice,
+} from '@/utils/format'
 
 // 종목 상세 (결정 D31): 보유수량·평균매수가·손익 + 거래내역 + 매수/매도/배당 입력
 function StockDetailPage() {
@@ -161,7 +169,7 @@ function StockDetailPage() {
             <ul className="divide-y">
               {trades.map((trade) => (
                 <li key={trade.id}>
-                  <TradeRow trade={trade} onClick={() => openTradeForm(trade)} />
+                  <TradeRow trade={trade} currency={stock.currency} onClick={() => openTradeForm(trade)} />
                 </li>
               ))}
             </ul>
@@ -174,6 +182,7 @@ function StockDetailPage() {
         onOpenChange={setIsTradeFormOpen}
         trade={editingTrade}
         holdingQuantity={stock.quantity}
+        currency={stock.currency}
         categories={categoriesQuery.data ?? []}
         onSubmit={handleTradeSubmit}
         onDelete={handleTradeDelete}
@@ -206,7 +215,8 @@ function BackLink() {
 // 대표 카드: 종목 이름 + 평가금액(현재가가 없으면 매입금액)을 크게. 저금 상세 대표 카드와 같은 모양
 function StockHero({ stock }: { stock: Stock }) {
   const hasPrice = stock.marketValue !== undefined
-  const tags = [stock.accountName, stock.symbol].filter(Boolean)
+  // 외화 종목은 통화도 꼬리표로 보여준다
+  const tags = [stock.accountName, stock.symbol, stock.currency !== 'KRW' ? stock.currency : undefined].filter(Boolean)
 
   return (
     <Card className="relative overflow-hidden bg-primary text-primary-foreground ring-0 dark:bg-primary/20 dark:text-foreground dark:ring-1 dark:ring-primary/30">
@@ -238,13 +248,17 @@ function StockHero({ stock }: { stock: Stock }) {
 }
 
 // 정보 타일 묶음: 평가손익(강조, 2칸) / 평균매수가 / 현재가 / 매입금액 / 실현손익 / 배당
+// 외화 종목: 평균매수가·현재가는 그 통화로, 금액·손익은 원화로 (Backend StockResponse 설명 참고). 환율 타일이 하나 더 있다
 function StockStats({ stock }: { stock: Stock }) {
+  const isForeign = stock.currency !== 'KRW'
   return (
     <div className="grid grid-cols-2 gap-4">
       {/* 가장 중요한 값 하나는 2칸 + 포인트 색 테두리 (design-system.md "정보 타일") */}
       <Tile label="평가손익" className="col-span-2 ring-1 ring-primary/30">
         {stock.unrealizedProfit === undefined ? (
-          <span className="text-sm text-muted-foreground">현재가를 입력하면 계산합니다.</span>
+          <span className="text-sm text-muted-foreground">
+            {isForeign ? '현재가와 지금 환율을 입력하면 계산합니다.' : '현재가를 입력하면 계산합니다.'}
+          </span>
         ) : (
           <span className="flex flex-wrap items-baseline gap-x-2">
             <MoneyText amount={stock.unrealizedProfit} tone="profit" className="text-2xl font-bold tracking-tight sm:text-3xl" />
@@ -255,13 +269,26 @@ function StockStats({ stock }: { stock: Stock }) {
             )}
           </span>
         )}
-        <span className="text-xs text-muted-foreground">지금 팔면 낼 수수료·세금까지 뺀 금액입니다 (키움 잔고와 같은 방식).</span>
+        {/* 외화 종목: 원화 손익에는 환율 변화(환차익·환차손)가 들어 있다. 주가만의 손익을 외화로 따로 보여준다 */}
+        {isForeign && stock.nativeUnrealizedProfit !== undefined && (
+          <span className="text-sm break-keep text-muted-foreground">
+            {stock.currency} 기준{' '}
+            <span className={cn('font-semibold tabular-nums', profitClass(stock.nativeUnrealizedProfit))}>
+              {formatSignedPrice(stock.nativeUnrealizedProfit, stock.currency)}
+              {stock.nativeReturnRate !== undefined && ` (${formatPercent(stock.nativeReturnRate)})`}
+            </span>
+          </span>
+        )}
+        <span className="text-xs break-keep text-muted-foreground">
+          지금 팔면 낼 수수료·세금까지 뺀 금액입니다 (키움 잔고와 같은 방식).
+          {isForeign && ' 원화 손익은 산 날과 지금의 환율 차이도 포함합니다.'}
+        </span>
       </Tile>
       <Tile label="평균매수가">
-        <Value>{stock.quantity > 0 ? `${formatDecimal(stock.averagePrice)}원` : '-'}</Value>
+        <Value>{stock.quantity > 0 ? formatPrice(stock.averagePrice, stock.currency) : '-'}</Value>
       </Tile>
       <Tile label="현재가">
-        <Value>{stock.currentPrice !== undefined ? `${formatDecimal(stock.currentPrice)}원` : '-'}</Value>
+        <Value>{stock.currentPrice !== undefined ? formatPrice(stock.currentPrice, stock.currency) : '-'}</Value>
         {stock.priceUpdatedAt && (
           // break-keep: 한글 단어 중간("입/력")에서 줄을 바꾸지 않는다 (CSS word-break: keep-all)
           <span className="text-xs break-keep text-muted-foreground">{formatPriceTime(stock.priceUpdatedAt)} 입력</span>
@@ -273,7 +300,20 @@ function StockStats({ stock }: { stock: Stock }) {
       <Tile label="실현손익">
         <MoneyText amount={stock.realizedProfit} tone="profit" className="text-xl font-bold tracking-tight [overflow-wrap:anywhere]" />
       </Tile>
-      <Tile label="배당 (세후)" className="col-span-2 sm:col-span-1">
+      {isForeign && (
+        <Tile label={`환율 (1 ${stock.currency} = ? 원)`}>
+          <span className="flex flex-col text-sm tabular-nums">
+            <span>
+              매입 <span className="font-semibold">{stock.averageExchangeRate !== undefined ? formatExchangeRate(stock.averageExchangeRate) : '-'}</span>
+            </span>
+            <span>
+              지금 <span className="font-semibold">{stock.currentExchangeRate !== undefined ? formatExchangeRate(stock.currentExchangeRate) : '-'}</span>
+            </span>
+          </span>
+        </Tile>
+      )}
+      {/* 원화 종목은 타일이 홀수(5개)라 마지막 배당 타일을 2칸으로 채운다 */}
+      <Tile label="배당 (세후)" className={isForeign ? undefined : 'col-span-2'}>
         <Value>{formatMoney(stock.dividendIncome)}</Value>
       </Tile>
     </div>
@@ -309,14 +349,19 @@ const TRADE_STYLES: Record<StockTradeType, { icon: LucideIcon; tone: Tone }> = {
 }
 
 // 거래 한 줄. 누르면 수정 팝업
-function TradeRow({ trade, onClick }: { trade: StockTrade; onClick: () => void }) {
+function TradeRow({ trade, currency, onClick }: { trade: StockTrade; currency: string; onClick: () => void }) {
   const { icon: Icon, tone } = TRADE_STYLES[trade.type]
+  const isForeign = currency !== 'KRW'
+  const ledgerText = trade.categoryName ? `가계부 수입 · ${trade.categoryName}` : '가계부에 기록 안 함'
+  // 외화 배당은 받은 외화 금액(세전)도 보여준다. 원화 종목은 오른쪽 예수금 금액과 같아서 생략
   const detail =
     trade.type === 'Dividend'
-      ? trade.categoryName
-        ? `가계부 수입 · ${trade.categoryName}`
-        : '가계부에 기록 안 함'
-      : `${formatQuantity(trade.quantity)} × ${formatDecimal(trade.price)}원`
+      ? isForeign
+        ? `${formatPrice(trade.amount, currency)} · ${ledgerText}`
+        : ledgerText
+      : `${formatQuantity(trade.quantity)} × ${formatPrice(trade.price, currency)}`
+  // 외화 거래는 적용 환율을 같이 보여준다 (예수금 원화 금액의 근거)
+  const rateText = trade.exchangeRate !== undefined ? `환율 ${formatExchangeRate(trade.exchangeRate)}` : undefined
 
   return (
     <button
@@ -332,7 +377,9 @@ function TradeRow({ trade, onClick }: { trade: StockTrade; onClick: () => void }
           {TRADE_TYPE_LABELS[trade.type]}
           <span className="ml-2 text-sm font-normal text-muted-foreground">{formatDate(trade.date)}</span>
         </span>
+        {/* 모바일 폭에서 잘리지 않도록 환율은 줄을 나눠 따로 보여준다 */}
         <span className="truncate text-sm text-muted-foreground">{detail}</span>
+        {rateText && <span className="truncate text-xs text-muted-foreground">{rateText}</span>}
         {trade.memo && <span className="truncate text-xs text-muted-foreground">{trade.memo}</span>}
       </span>
       {/* 예수금이 바뀐 금액: 매수는 -, 매도·배당은 +. 수입·지출이 아니라 부호만 (색 없음) */}

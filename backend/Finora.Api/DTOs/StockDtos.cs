@@ -21,7 +21,8 @@ public record SaveStockRequest(
     decimal? CurrentPrice,
     decimal? FeeRate,
     decimal? SellTaxRate,
-    [MaxLength(3, ErrorMessage = "통화가 올바르지 않습니다.")]
+    // 앞뒤 공백(" usd ")은 StockService가 정리한 뒤 허용 목록으로 검사한다. 여기서는 터무니없이 긴 값만 막는다
+    [MaxLength(10, ErrorMessage = "통화가 올바르지 않습니다.")]
     string? Currency = null,
     decimal? CurrentExchangeRate = null);
 

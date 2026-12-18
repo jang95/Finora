@@ -95,6 +95,10 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
 
     public async Task<ServiceResult<StockResponse>> UpdateAsync(int id, SaveStockRequest request, CancellationToken cancellationToken)
     {
+        // 종목 수정도 거래 등록과 같은 잠금을 쓴다: "거래가 없으면 통화·계좌를 바꿀 수 있다"를 확인하는 사이에
+        // 첫 거래가 들어와서, 원화 종목에 환율 있는 거래가 생기는 일을 막는다
+        await using var dbTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await LockStockAsync(id, cancellationToken);
         var stock = await db.Stocks.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
         if (stock is null) return ServiceResult<StockResponse>.NotFound();
         if (await ValidateAsync(request, stock, cancellationToken) is { } error)
@@ -103,6 +107,7 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         Apply(stock, request, DateTime.UtcNow);
         if (!await TrySaveAsync(cancellationToken))
             return ServiceResult<StockResponse>.Invalid(nameof(request.Name), DuplicateNameMessage);
+        await dbTransaction.CommitAsync(cancellationToken);
         return ServiceResult<StockResponse>.Ok(await GetResponseAsync(id, cancellationToken));
     }
 
@@ -140,12 +145,12 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
 
     public async Task<ServiceResult<StockTradeResponse>> CreateTradeAsync(int stockId, SaveStockTradeRequest request, CancellationToken cancellationToken)
     {
-        var stock = await db.Stocks.FirstOrDefaultAsync(s => s.Id == stockId, cancellationToken);
-        if (stock is null) return ServiceResult<StockTradeResponse>.NotFound();
-
-        // 확인 → 저장 사이에 같은 종목의 다른 요청이 끼어들지 못하게 잠근다 (LockStockAsync 설명 참고)
+        // 확인 → 저장 사이에 같은 종목의 다른 요청이 끼어들지 못하게 잠근다 (LockStockAsync 설명 참고).
+        // 종목은 잠근 "뒤에" 읽는다. 먼저 읽으면 그사이 바뀐 통화(종목 수정)를 모르고 지난 통화로 검사할 수 있다
         await using var dbTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await LockStockAsync(stockId, cancellationToken);
+        var stock = await db.Stocks.FirstOrDefaultAsync(s => s.Id == stockId, cancellationToken);
+        if (stock is null) return ServiceResult<StockTradeResponse>.NotFound();
 
         // 아직 저장하지 않은 새 거래는 Id가 없다. 같은 날 거래 중 "맨 마지막에 입력한 것"으로 보도록 가장 큰 Id를 임시로 준다
         var candidate = new StockTrade { Id = int.MaxValue, StockId = stockId };
@@ -418,7 +423,7 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         var rates = new StockCostRates(stock.FeeRate, stock.SellTaxRate);
         var list = trades.ToList();
         // 종목 통화 그대로 계산: 보유수량·평균매수가 (외화면 달러 등 기준 손익도)
-        var native = StockCalculator.Calculate(list, stock.CurrentPrice, rates, IsKrw(stock.Currency) ? 0 : 2);
+        var native = StockCalculator.Calculate(list, stock.CurrentPrice, rates, CurrencyDecimals(stock.Currency));
         if (IsKrw(stock.Currency))
         {
             return new StockResponse(
@@ -539,6 +544,9 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         string.IsNullOrWhiteSpace(currency) ? Krw : currency.Trim().ToUpperInvariant();
 
     private static bool IsKrw(string? currency) => NormalizeCurrency(currency) == Krw;
+
+    // 통화의 최소 단위 자리수: 원·엔은 1 단위(0), 달러·유로·위안·홍콩달러는 센트(2). 외화 기준 추정 수수료·세금을 이 자리에서 버린다
+    private static int CurrencyDecimals(string currency) => currency is Krw or "JPY" ? 0 : 2;
 
     // 요청의 통화. 비워 보냈으면 지금 종목의 통화(등록이면 KRW)
     private static string EffectiveCurrency(SaveStockRequest request, Stock? existing) =>

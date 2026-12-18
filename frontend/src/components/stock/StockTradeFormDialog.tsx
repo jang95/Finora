@@ -25,6 +25,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { cn } from '@/lib/utils'
+import { parseDecimalInput } from '@/utils/decimal'
 import type { Category } from '@/types/category'
 import { TRADE_TYPE_LABELS, type StockTrade, type StockTradeInput, type StockTradeType } from '@/types/stock'
 import { flattenCategoryTree } from '@/utils/categoryTree'
@@ -38,6 +39,7 @@ interface StockTradeFormDialogProps {
   onOpenChange: (open: boolean) => void
   trade: StockTrade | null // 수정할 거래. null이면 새로 추가
   holdingQuantity: number // 지금 보유수량 (매도할 때 안내)
+  currency: string // 종목 통화. 외화면 단가·수수료를 그 통화로 받고 거래 환율 칸을 보여준다
   categories: Category[] // 배당 수입 카테고리를 고를 목록 (수입·지출 전체를 받아 수입만 쓴다)
   onSubmit: (input: StockTradeInput) => Promise<void>
   onDelete: () => Promise<void>
@@ -63,7 +65,7 @@ function StockTradeFormDialog({ open, onOpenChange, ...formProps }: StockTradeFo
 
 type StockTradeFormProps = Omit<StockTradeFormDialogProps, 'open' | 'onOpenChange'> & { onCancel: () => void }
 
-function StockTradeForm({ trade, holdingQuantity, categories, onSubmit, onDelete, onCancel }: StockTradeFormProps) {
+function StockTradeForm({ trade, holdingQuantity, currency, categories, onSubmit, onDelete, onCancel }: StockTradeFormProps) {
   const [type, setType] = useState<StockTradeType>(trade?.type ?? 'Buy')
   const [date, setDate] = useState(() => trade?.date ?? getToday())
   // 숫자 칸은 문자열 (DecimalInput 설명 참고). 0은 "입력 안 함"이라 빈 칸으로 시작한다
@@ -73,6 +75,8 @@ function StockTradeForm({ trade, holdingQuantity, categories, onSubmit, onDelete
   const [amount, setAmount] = useState(initial(trade?.amount))
   const [fee, setFee] = useState(initial(trade?.fee))
   const [tax, setTax] = useState(initial(trade?.tax))
+  // 외화 종목의 거래 환율 (1 외화 = ? 원). 이 값으로 예수금·가계부 수입(원화)이 계산된다
+  const [exchangeRate, setExchangeRate] = useState(initial(trade?.exchangeRate))
   const [memo, setMemo] = useState(trade?.memo ?? '')
   // 배당을 가계부 수입으로도 기록할지. 새 거래는 켬. 수정이면 지금 연결돼 있는지로 시작 (매수·매도를 배당으로 바꾸면 켬)
   const [recordAsIncome, setRecordAsIncome] = useState(
@@ -89,11 +93,14 @@ function StockTradeForm({ trade, holdingQuantity, categories, onSubmit, onDelete
 
   const isEdit = trade !== null
   const isDividend = type === 'Dividend'
+  const isForeign = currency !== 'KRW'
+  // 금액 칸 이름 뒤에 붙일 통화. 원화 종목은 붙이지 않는다 → "체결 단가 (USD)"
+  const unit = isForeign ? ` (${currency})` : ''
   // 수입 카테고리만, 대분류 › 하위 순서로 펼친다 (거래 입력 화면과 같은 방식)
   const incomeRows = flattenCategoryTree(categories.filter((c) => c.type === 'Income'))
 
-  // "."만 친 경우도 빈 칸 (StockFormDialog 설명 참고)
-  const toNumber = (text: string) => (text === '' || text === '.' ? undefined : Number(text))
+  // 입력칸 문자열 → 숫자 (빈 칸, 입력 중인 "0."은 undefined. utils/decimal.ts 설명 참고)
+  const toNumber = parseDecimalInput
   // 매도 안내에 쓸 "팔 수 있는 수량": 이미 기록한 매도를 고칠 때는 그 매도만큼 지금 보유에서 빠져 있으니 더해서 보여준다
   const sellableQuantity = holdingQuantity + (trade?.type === 'Sell' ? trade.quantity : 0)
 
@@ -116,6 +123,7 @@ function StockTradeForm({ trade, holdingQuantity, categories, onSubmit, onDelete
         // 배당이면 항상 보낸다. 보내지 않으면 Backend는 "지금 상태 유지"로 처리한다
         recordAsIncome: isDividend ? recordAsIncome : undefined,
         categoryId: isDividend && recordAsIncome && categoryId !== '' ? Number(categoryId) : undefined,
+        exchangeRate: isForeign ? toNumber(exchangeRate) : undefined,
       })
     } catch (err) {
       // 예: "그날 보유한 수량보다 많이 팔 수 없습니다."
@@ -158,12 +166,22 @@ function StockTradeForm({ trade, holdingQuantity, categories, onSubmit, onDelete
         <Input id="tradeDate" type="date" required max={getToday()} value={date} onChange={(event) => setDate(event.target.value)} />
       </Field>
 
+      {isForeign && (
+        <Field id="tradeRate" label={`거래 환율 (1 ${currency} = ? 원)`}>
+          <DecimalInput id="tradeRate" required maxDecimals={4} placeholder="예: 1350.5" value={exchangeRate} onChange={setExchangeRate} />
+          <Hint>
+            증권사 체결 내역의 적용 환율. 예수금과 가계부 수입을 원화로 계산할 때 씁니다.
+            {currency === 'JPY' && ' 엔화는 1엔 기준입니다 (100엔당 920원이면 9.2).'}
+          </Hint>
+        </Field>
+      )}
+
       {isDividend ? (
         <>
-          <Field id="tradeAmount" label="배당금 (세전)">
+          <Field id="tradeAmount" label={`배당금${unit} (세전)`}>
             <DecimalInput id="tradeAmount" required maxDecimals={2} value={amount} onChange={setAmount} />
           </Field>
-          <Field id="tradeTax" label="배당 세금 (선택)">
+          <Field id="tradeTax" label={`배당 세금${unit} (선택)`}>
             <DecimalInput id="tradeTax" maxDecimals={2} value={tax} onChange={setTax} />
             <Hint>증권사 입금 내역의 원천징수 세금. 세금을 뺀 금액이 예수금과 가계부 수입이 됩니다.</Hint>
           </Field>
@@ -177,17 +195,17 @@ function StockTradeForm({ trade, holdingQuantity, categories, onSubmit, onDelete
               {/* 수량 칸 바로 아래에 둔다 (모바일에서 칸이 위아래로 쌓여도 수량 옆에 붙어 있게) */}
               {type === 'Sell' && <Hint>팔 수 있는 수량: {formatQuantity(sellableQuantity)}</Hint>}
             </Field>
-            <Field id="tradePrice" label="체결 단가">
+            <Field id="tradePrice" label={`체결 단가${unit}`}>
               <DecimalInput id="tradePrice" required maxDecimals={6} value={price} onChange={setPrice} />
             </Field>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="tradeFee" label="수수료 (선택)">
+            <Field id="tradeFee" label={`수수료${unit} (선택)`}>
               <DecimalInput id="tradeFee" maxDecimals={2} value={fee} onChange={setFee} />
             </Field>
             {/* 세금(증권거래세)은 팔 때만 낸다 */}
             {type === 'Sell' && (
-              <Field id="tradeTax" label="세금 (선택)">
+              <Field id="tradeTax" label={`세금${unit} (선택)`}>
                 <DecimalInput id="tradeTax" maxDecimals={2} value={tax} onChange={setTax} />
               </Field>
             )}

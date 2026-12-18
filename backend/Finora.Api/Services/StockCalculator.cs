@@ -157,24 +157,32 @@ public static class StockCalculator
 
     // 거래 한 건으로 증권 계좌 예수금(원화)이 바뀐 금액 = 외화 금액(NetAmount) × 그 거래의 환율.
     // 증권 계좌 잔액(AccountService의 SQL)과 가계부 배당 수입이 이 값을 쓴다 (원화 종목은 NetAmount 그대로)
-    public static decimal NetAmountKrw(StockTrade trade) =>
-        trade.ExchangeRate is { } rate ? Money(NetAmount(trade) * rate) : NetAmount(trade);
+    // 원화 환산은 ToKrwTrade 한 곳에서만 한다 → 손익(ToKrw + Calculate)과 예수금·가계부가 1전도 어긋나지 않는다
+    public static decimal NetAmountKrw(StockTrade trade) => NetAmount(ToKrwTrade(trade));
 
     // 거래를 원화로 바꾼 복사본. 이것을 Calculate에 넣으면 원화 기준 매입금액·실현손익·평가손익이 나온다.
     // 매입 때 환율과 팔 때 환율이 다르면 그 차이(환차익·환차손)가 손익에 들어간다 (키움 해외주식 "원화 환산" 손익과 같은 생각)
-    // 단가는 반올림하지 않고(수량을 곱할 때 Calculate가 반올림), 수수료·세금·배당금은 원 단위 금액이라 소수 둘째 자리로 반올림한다
-    public static IEnumerable<StockTrade> ToKrw(IEnumerable<StockTrade> trades) => trades.Select(t =>
+    public static IEnumerable<StockTrade> ToKrw(IEnumerable<StockTrade> trades) => trades.Select(ToKrwTrade);
+
+    // 거래 한 건의 원화 환산 규칙 (증권사 체결 내역처럼 항목마다 따로 원화로 바꾼다):
+    //   거래금액 = Money(Money(수량 × 단가) × 환율)   ← 외화 거래금액(센트까지)을 먼저 정한 뒤 원화로
+    //   수수료·세금·배당금 = 각각 Money(금액 × 환율)
+    // AccountService의 예수금 SQL도 같은 식이다. 원화 종목(환율 null)은 이미 소수 둘째 자리라 값이 그대로다
+    private static StockTrade ToKrwTrade(StockTrade t)
     {
         var rate = t.ExchangeRate ?? 1;
+        var grossKrw = Money(Money(t.Quantity * t.Price) * rate);
         return new StockTrade
         {
             Id = t.Id, StockId = t.StockId, Date = t.Date, Type = t.Type, Quantity = t.Quantity,
-            Price = t.Price * rate,
+            // Calculate·NetAmount는 거래금액을 Money(수량 × 단가)로 다시 구한다. 단가를 "원화 거래금액 ÷ 수량"으로 두면
+            // 그 곱이 원화 거래금액과 10^-20 정도밖에 차이 나지 않아서, 반올림하면 정확히 grossKrw가 된다 (decimal은 유효숫자 28자리)
+            Price = t.Quantity == 0 ? 0 : grossKrw / t.Quantity,
             Amount = Money(t.Amount * rate),
             Fee = Money(t.Fee * rate),
             Tax = Money(t.Tax * rate),
         };
-    });
+    }
 
     // 같은 날 거래는 입력한 순서(Id)대로. 같은 날 사고 팔았을 때 "산 다음 판 것"으로 계산된다
     private static IEnumerable<StockTrade> Ordered(IEnumerable<StockTrade> trades) =>

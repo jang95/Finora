@@ -219,6 +219,79 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
     }
 
     [Fact]
+    public async Task ForeignStock_RoundingKeepsCashAndProfitInStep()
+    {
+        // 반올림이 걸리는 값(소수 주, 환율 소수 넷째 자리)으로도 "예수금 변화 = 실현손익 + 배당"이 1전까지 맞아야 한다.
+        // 손익(ToKrw → Calculate)과 예수금(SQL)·가계부가 같은 환산 규칙을 쓰는지 확인한다
+        var client = await _server.RegisterAndLoginAsync();
+        const decimal opening = 1_000_000m;
+        var account = await CreateAccountAsync(client, "증권 계좌", openingBalance: opening);
+        var stock = await CreateAsync(client, Body(account, name: "가짜애플", currency: "USD"));
+
+        await PostTradeAsync(client, stock.Id, Trade("Buy", "2026-03-02", quantity: 0.123456m, price: 210.5m, fee: 0.01m, exchangeRate: 1_400.0005m));
+        var dividend = await PostTradeAsync(client, stock.Id, Trade("Dividend", "2026-04-10", amount: 10, tax: 1, exchangeRate: 1_300.0005m));
+        await PostTradeAsync(client, stock.Id, Trade("Sell", "2026-05-04", quantity: 0.123456m, price: 220.33m, fee: 0.02m, exchangeRate: 1_350.1234m));
+
+        var result = Assert.Single(await ListAsync(client));
+        Assert.Equal(0m, result.Quantity);
+        // 다 판 종목: 들어온 돈 − 나간 돈 = 실현손익 + 배당
+        Assert.Equal(await BalanceAsync(client, account) - opening, result.RealizedProfit + result.DividendIncome);
+        // 가계부 배당 수입 = 투자 화면 배당 = 거래의 예수금 변화
+        Assert.Equal(result.DividendIncome, (await LedgerAsync(dividend.TransactionId))!.Amount);
+        Assert.Equal(result.DividendIncome, dividend.NetAmount);
+        // 손으로: 배당 Money(10 × 1,300.0005) − Money(1 × 1,300.0005) = 13,000.01 − 1,300.00 = 11,700.01
+        Assert.Equal(11_700.01m, result.DividendIncome);
+    }
+
+    [Fact]
+    public async Task ForeignStock_WithoutCurrentRate_CountsAsUnpriced()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var account = await CreateAccountAsync(client, "증권 계좌", openingBalance: 10_000_000);
+        // 현재가는 있지만 지금 환율이 없으면 원화 평가를 할 수 없다 → 매입금액으로 센다
+        var stock = await CreateAsync(client, Body(account, name: "가짜애플", currency: "USD", currentPrice: 210m));
+        await PostTradeAsync(client, stock.Id, Trade("Buy", "2026-03-02", quantity: 10, price: 200, exchangeRate: 1_300));
+
+        var result = Assert.Single(await ListAsync(client));
+        Assert.Equal(((decimal?)null, (decimal?)null, 2_600_000m), (result.MarketValue, result.UnrealizedProfit, result.CostBasis));
+        var summary = await client.GetFromJsonAsync<SummaryDto>("/api/stocks/summary");
+        Assert.Equal((2_600_000m, 1), (summary!.MarketValue, summary.UnpricedCount));
+    }
+
+    [Fact]
+    public async Task ForeignTrade_UpdateRate_RecalculatesLedgerAndRequiresRate()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var account = await CreateAccountAsync(client, "증권 계좌");
+        var stock = await CreateAsync(client, Body(account, name: "가짜애플", currency: "USD"));
+        var dividend = await PostTradeAsync(client, stock.Id, Trade("Dividend", "2026-04-10", amount: 10, exchangeRate: 1_300));
+        Assert.Equal(13_000m, (await LedgerAsync(dividend.TransactionId))!.Amount);
+
+        var url = $"/api/stocks/{stock.Id}/trades/{dividend.Id}";
+        var updated = await client.PutAsJsonAsync(url, Trade("Dividend", "2026-04-10", amount: 10, exchangeRate: 1_350));
+        updated.EnsureSuccessStatusCode();
+        Assert.Equal(13_500m, (await LedgerAsync(dividend.TransactionId))!.Amount);
+        // 수정할 때도 환율이 필수
+        await AssertFieldErrorAsync(await client.PutAsJsonAsync(url, Trade("Dividend", "2026-04-10", amount: 10)), "exchangeRate");
+    }
+
+    [Fact]
+    public async Task JpyStock_EstimatesInWholeYen()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var account = await CreateAccountAsync(client, "증권 계좌", openingBalance: 10_000_000);
+        var stock = await CreateAsync(client, Body(account, name: "가짜토요타", currency: "JPY", currentPrice: 1_600m, currentExchangeRate: 9.5m));
+        await PostTradeAsync(client, stock.Id, Trade("Buy", "2026-03-02", quantity: 100, price: 1_500, fee: 30, exchangeRate: 9.2m));
+
+        var result = Assert.Single(await ListAsync(client));
+        // 엔화 기준: 160,000 − 150,000 − 매수 수수료 30 − 추정 매도 수수료 400(0.25%, 엔 미만 버림) = 9,570엔 (6.38%)
+        Assert.Equal((9_570m, 6.38m), (result.NativeUnrealizedProfit, result.NativeReturnRate));
+        // 원화: 매입 150,000 × 9.2 = 1,380,000 / 평가 160,000 × 9.5 = 1,520,000
+        //   평가손익 = 1,520,000 − 1,380,000 − 276(수수료 30 × 9.2) − 3,800(0.25%) = 135,924
+        Assert.Equal((1_380_000m, 1_520_000m, 135_924m), (result.CostBasis, result.MarketValue, result.UnrealizedProfit));
+    }
+
+    [Fact]
     public async Task ForeignStock_ValidatesCurrencyAndRates()
     {
         var client = await _server.RegisterAndLoginAsync();

@@ -106,12 +106,16 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
                 // 탐색 속성 t.Stock → SQL JOIN으로 종목의 계좌를 본다
                 .Where(t => t.Stock.AccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= today)
                 // 매수 −(수량 × 단가 + 수수료) / 매도 +(수량 × 단가 − 수수료 − 세금) / 배당 +(배당금 − 세금 − 수수료)
-                // 외화 종목은 그 금액 × 거래 환율을 다시 반올림 (StockCalculator.NetAmountKrw와 같은 식). 원화 종목은 환율이 null → 1
+                // 외화 종목은 항목마다 원화로 바꾼다: 거래금액 round(round(수량 × 단가) × 환율), 수수료·세금·배당금 각각 round(× 환율)
+                // (StockCalculator.ToKrwTrade와 같은 식). 원화 종목은 환율이 null → 1이라 값이 그대로다
                 // Math.Round(x, 2)는 PostgreSQL round(x, 2)로 바뀐다. numeric의 round는 사사오입이라 C#의 AwayFromZero와 같다
-                .Sum(t => Math.Round(
-                    (t.Type == StockTradeType.Buy ? -(Math.Round(t.Quantity * t.Price, 2) + t.Fee)
-                        : t.Type == StockTradeType.Sell ? Math.Round(t.Quantity * t.Price, 2) - t.Fee - t.Tax
-                        : t.Amount - t.Tax - t.Fee) * (t.ExchangeRate ?? 1), 2))));
+                .Sum(t => t.Type == StockTradeType.Buy
+                    ? -(Math.Round(Math.Round(t.Quantity * t.Price, 2) * (t.ExchangeRate ?? 1), 2) + Math.Round(t.Fee * (t.ExchangeRate ?? 1), 2))
+                    : t.Type == StockTradeType.Sell
+                        ? Math.Round(Math.Round(t.Quantity * t.Price, 2) * (t.ExchangeRate ?? 1), 2)
+                            - Math.Round(t.Fee * (t.ExchangeRate ?? 1), 2) - Math.Round(t.Tax * (t.ExchangeRate ?? 1), 2)
+                        : Math.Round(t.Amount * (t.ExchangeRate ?? 1), 2)
+                            - Math.Round(t.Tax * (t.ExchangeRate ?? 1), 2) - Math.Round(t.Fee * (t.ExchangeRate ?? 1), 2))));
     }
 
     private Task<AccountResponse> GetResponseAsync(int id, CancellationToken cancellationToken) =>

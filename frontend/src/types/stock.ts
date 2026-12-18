@@ -12,18 +12,33 @@ export const TRADE_TYPE_LABELS: Record<StockTradeType, string> = {
   Dividend: '배당',
 }
 
+// 고를 수 있는 거래 통화 (Backend StockService.SupportedCurrencies와 같다). 외화 종목은 거래마다 환율을 적는다 (결정 D31 ⑥)
+export const CURRENCY_OPTIONS = [
+  { code: 'KRW', label: '원화 (KRW)' },
+  { code: 'USD', label: '미국 달러 (USD)' },
+  { code: 'JPY', label: '일본 엔 (JPY)' },
+  { code: 'EUR', label: '유로 (EUR)' },
+  { code: 'CNY', label: '중국 위안 (CNY)' },
+  { code: 'HKD', label: '홍콩 달러 (HKD)' },
+] as const
+
 export interface Stock {
   id: number
   accountId: number
   accountName: string // 증권 계좌 이름
   name: string
   symbol?: string // 종목코드 (선택)
-  currentPrice?: number // 직접 입력한 현재가. 없으면 평가금액·평가손익도 없다
+  currency: string // 거래 통화 (KRW, USD ...). 현재가·평균매수가·거래 단가는 이 통화, 그 밖의 금액은 모두 원화
+  currentPrice?: number // 직접 입력한 현재가 (종목 통화). 없으면 평가금액·평가손익도 없다
+  currentExchangeRate?: number // 외화 종목의 지금 환율 (1 외화 = ? 원). 없으면 원화 평가를 못 한다
+  averageExchangeRate?: number // 외화 종목의 매입환율 (보유분을 평균 몇 원에 샀는지)
+  nativeUnrealizedProfit?: number // 외화 기준 평가손익 (환율 변화를 뺀 주가만의 손익)
+  nativeReturnRate?: number
   priceUpdatedAt?: string // 현재가를 입력한 시각 (UTC, ISO 문자열)
   feeRate: number // 수수료율(%). 평가손익의 "지금 팔면 낼 수수료" 추정에 쓴다
   sellTaxRate: number // 매도 세금률(%)
   quantity: number // 보유수량. 0이면 다 판 종목
-  averagePrice: number // 평균매수가 (이동평균법, 수수료 제외 — 키움 잔고 "매입가"와 같은 식)
+  averagePrice: number // 평균매수가 (종목 통화. 이동평균법, 수수료 제외 — 키움 잔고 "매입가"와 같은 식)
   costBasis: number // 매입금액 = 평균매수가 × 보유수량
   realizedProfit: number // 실현손익 (판 것에서 확정된 손익)
   dividendIncome: number // 받은 배당 (세후)
@@ -37,7 +52,9 @@ export interface StockInput {
   accountId: number
   name: string
   symbol?: string
+  currency?: string // 보내지 않으면 등록은 KRW, 수정은 지금 통화
   currentPrice?: number // 보내지 않으면 "현재가 없음"으로 저장한다
+  currentExchangeRate?: number // 외화 종목만
   feeRate?: number
   sellTaxRate?: number
 }
@@ -52,7 +69,8 @@ export interface StockTrade {
   fee: number
   tax: number
   memo?: string
-  netAmount: number // 이 거래로 증권 계좌 예수금이 바뀐 금액 (매수는 음수)
+  netAmount: number // 이 거래로 증권 계좌 예수금이 바뀐 원화 금액 (매수는 음수)
+  exchangeRate?: number // 외화 종목의 거래 환율
   transactionId?: number // 배당을 가계부 수입으로도 기록했으면 그 거래 Id
   categoryId?: number
   categoryName?: string
@@ -70,6 +88,7 @@ export interface StockTradeInput {
   memo?: string
   recordAsIncome?: boolean // 배당을 가계부 수입으로도 기록할지
   categoryId?: number // 배당 수입 카테고리. 없으면 "배당" 카테고리
+  exchangeRate?: number // 외화 종목은 필수 (1 외화 = ? 원)
 }
 
 export interface StockDetail {

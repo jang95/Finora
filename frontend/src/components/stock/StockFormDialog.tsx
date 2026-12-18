@@ -24,8 +24,9 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { cn } from '@/lib/utils'
+import { parseDecimalInput } from '@/utils/decimal'
 import type { Account } from '@/types/asset'
-import type { Stock, StockInput } from '@/types/stock'
+import { CURRENCY_OPTIONS, type Stock, type StockInput } from '@/types/stock'
 
 interface StockFormDialogProps {
   open: boolean
@@ -78,18 +79,32 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
   const [name, setName] = useState(stock?.name ?? '')
   const [symbol, setSymbol] = useState(stock?.symbol ?? '')
   // 숫자 칸은 문자열로 들고 있다 (DecimalInput 설명 참고). 없으면 빈 칸
+  const [currency, setCurrency] = useState(stock?.currency ?? 'KRW')
   const [currentPrice, setCurrentPrice] = useState(stock?.currentPrice?.toString() ?? '')
+  // 외화 종목의 지금 환율. 평가금액(원화) = 현재가 × 이 환율
+  const [currentRate, setCurrentRate] = useState(stock?.currentExchangeRate?.toString() ?? '')
   // 새 종목은 빈 칸 → 보내지 않으면 Backend 기본값. 수정이면 지금 비율로 채운다
   const [feeRate, setFeeRate] = useState(stock?.feeRate.toString() ?? '')
   const [sellTaxRate, setSellTaxRate] = useState(stock?.sellTaxRate.toString() ?? '')
+
+  // 원화 ↔ 외화로 바꾸면 수수료·세금률도 그 시장의 기본값으로 바꿔 준다 (국내 0.015%/0.2%, 해외 0.25%/0%).
+  // 그대로 두면 미국 주식에 국내 증권거래세 0.2%가 남는 식의 실수가 생긴다. 외화끼리(USD → JPY) 바꿀 때는 그대로 둔다
+  function changeCurrency(next: string) {
+    if ((next === 'KRW') !== (currency === 'KRW')) {
+      setFeeRate(next === 'KRW' ? '0.015' : '0.25')
+      setSellTaxRate(next === 'KRW' ? '0.2' : '0')
+    }
+    setCurrency(next)
+  }
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
   const isEdit = stock !== null
+  const isForeign = currency !== 'KRW'
 
   // 빈 칸이면 undefined (JSON에서 빠짐), 아니면 숫자. Number('0.015') → 0.015
-  // "."만 친 경우도 빈 칸으로 본다 (Number('.')은 NaN이고, JSON으로 보내면 null이 되어 값이 지워진다)
-  const toNumber = (text: string) => (text === '' || text === '.' ? undefined : Number(text))
+  // 입력칸 문자열 → 숫자 (빈 칸, 입력 중인 "0."은 undefined. utils/decimal.ts 설명 참고)
+  const toNumber = parseDecimalInput
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -100,7 +115,10 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
         accountId: Number(accountId),
         name: name.trim(),
         symbol: symbol.trim() || undefined,
+        currency,
         currentPrice: toNumber(currentPrice),
+        // 원화 종목은 환율을 보내지 않는다 (Backend도 버린다)
+        currentExchangeRate: isForeign ? toNumber(currentRate) : undefined,
         feeRate: toNumber(feeRate),
         sellTaxRate: toNumber(sellTaxRate),
       })
@@ -170,23 +188,59 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
         />
       </Field>
 
-      <Field id="stockPrice" label="현재가 (선택)">
+      <Field id="stockCurrency" label="거래 통화">
+        <NativeSelect
+          id="stockCurrency"
+          className="w-full"
+          // 거래가 생긴 뒤에는 적어 둔 단가의 단위가 통째로 바뀌므로 고정한다 (Backend도 막는다)
+          disabled={isEdit && hasTrades}
+          value={currency}
+          onChange={(event) => changeCurrency(event.target.value)}
+        >
+          {CURRENCY_OPTIONS.map((option) => (
+            <NativeSelectOption key={option.code} value={option.code}>
+              {option.label}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        {isEdit && hasTrades ? (
+          <Hint>거래가 있는 종목은 통화를 바꿀 수 없습니다.</Hint>
+        ) : (
+          isForeign && <Hint>단가·수수료는 {currency}로 적고, 거래마다 그때의 환율을 함께 적습니다.</Hint>
+        )}
+      </Field>
+
+      <Field id="stockPrice" label={isForeign ? `현재가 (${currency}, 선택)` : '현재가 (선택)'}>
         <DecimalInput id="stockPrice" ref={priceRef} maxDecimals={6} value={currentPrice} onChange={setCurrentPrice} />
         <Hint>비워 두면 평가금액 대신 매입금액으로 보여줍니다.</Hint>
       </Field>
 
+      {isForeign && (
+        <Field id="stockRate" label={`지금 환율 (1 ${currency} = ? 원)`}>
+          <DecimalInput id="stockRate" maxDecimals={4} placeholder="예: 1350.5" value={currentRate} onChange={setCurrentRate} />
+          <Hint>
+            현재가를 원화로 바꿀 때 씁니다. 현재가와 환율이 모두 있어야 평가손익을 계산합니다.
+            {currency === 'JPY' && ' 엔화는 1엔 기준입니다 (100엔당 920원이면 9.2).'}
+          </Hint>
+        </Field>
+      )}
+
       {/* sm 이상: 두 비율 칸을 나란히 */}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id="stockFeeRate" label="수수료율 (%)">
-          <DecimalInput id="stockFeeRate" maxDecimals={4} placeholder="0.015" value={feeRate} onChange={setFeeRate} />
+          <DecimalInput id="stockFeeRate" maxDecimals={4} placeholder={isForeign ? '0.25' : '0.015'} value={feeRate} onChange={setFeeRate} />
         </Field>
         <Field id="stockTaxRate" label="매도 세금률 (%)">
-          <DecimalInput id="stockTaxRate" maxDecimals={4} placeholder="0.2" value={sellTaxRate} onChange={setSellTaxRate} />
+          <DecimalInput id="stockTaxRate" maxDecimals={4} placeholder={isForeign ? '0' : '0.2'} value={sellTaxRate} onChange={setSellTaxRate} />
         </Field>
       </div>
       <Hint className="-mt-2">
         평가손익에서 "지금 팔면 낼 수수료·세금"을 추정할 때 씁니다 (키움 잔고 화면과 같은 방식).{' '}
-        {isEdit ? '비워 두면 지금 값을 유지합니다.' : '비워 두면 기본값(0.015%, 0.2%)입니다.'}
+        {isEdit
+          ? '비워 두면 지금 값을 유지합니다.'
+          : isForeign
+            ? '비워 두면 기본값(0.25%, 0%)입니다. 해외주식 수수료는 증권사마다 다르니 내 수수료율로 고치세요.'
+            : '비워 두면 기본값(0.015%, 0.2%)입니다.'}
       </Hint>
 
       {error && (

@@ -35,6 +35,7 @@ function StockListCard({ title, stocks }: StockListCardProps) {
                   <span className="truncate font-semibold">{stock.name}</span>
                   <span className="truncate text-sm text-muted-foreground">
                     {stock.accountName}
+                    {stock.currency !== 'KRW' && ` · ${stock.currency}`}
                     {stock.quantity > 0 && ` · ${formatQuantity(stock.quantity)}`}
                   </span>
                 </span>
