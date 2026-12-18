@@ -65,7 +65,7 @@ public record SaveStockTradeRequest(
     int? CategoryId = null);
 
 // 거래 한 건. NetAmount: 이 거래로 증권 계좌 현금(예수금)이 바뀐 금액 (Backend 계산)
-//   매수 −(수량 × 단가 + 수수료) / 매도 +(수량 × 단가 − 수수료 − 세금) / 배당 +(배당금 − 세금)
+//   매수 −(수량 × 단가 + 수수료) / 매도 +(수량 × 단가 − 수수료 − 세금) / 배당 +(배당금 − 세금 − 수수료)
 public record StockTradeResponse(
     int Id,
     DateOnly Date,
@@ -83,3 +83,17 @@ public record StockTradeResponse(
 
 // GET /api/stocks/{id} — 종목 + 계산 결과 + 거래내역 (최근 거래 먼저)
 public record StockDetailResponse(StockResponse Stock, List<StockTradeResponse> Trades);
+
+// GET /api/stocks/summary — 투자 화면 대표 카드 (결정 D31). 모두 Backend가 decimal로 더한 값이다 (결정 D4)
+// - MarketValue: 보유 종목 평가금액 합계. 현재가를 모르는 종목은 매입금액으로 센다 (UnpricedCount개)
+// - CostBasis: 보유 종목 매입금액 합계 (수수료 제외)
+// - UnrealizedProfit / ReturnRate: 현재가를 아는 보유 종목만의 평가손익 합계와 수익률(%). 그런 종목이 없으면 수익률 null
+// - RealizedProfit / DividendIncome: 모든 종목(다 판 종목 포함)의 실현손익·배당(세후) 합계
+public record StockSummaryResponse(
+    decimal MarketValue,
+    decimal CostBasis,
+    decimal UnrealizedProfit,
+    decimal? ReturnRate,
+    decimal RealizedProfit,
+    decimal DividendIncome,
+    int UnpricedCount);

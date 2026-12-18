@@ -145,6 +145,32 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/accounts/{account}")).StatusCode);
     }
 
+    private record SummaryDto(decimal MarketValue, decimal CostBasis, decimal UnrealizedProfit, decimal? ReturnRate,
+        decimal RealizedProfit, decimal DividendIncome, int UnpricedCount);
+
+    [Fact]
+    public async Task Summary_AddsHoldings_CountsUnpricedAtCost()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        // 아무것도 없으면 0, 수익률은 없음
+        Assert.Equal(new SummaryDto(0, 0, 0, null, 0, 0, 0), await client.GetFromJsonAsync<SummaryDto>("/api/stocks/summary"));
+
+        var account = await CreateAccountAsync(client, "증권 계좌");
+        // 가: 현재가 있음 (StockCalculatorTests 시나리오: 평가 1,440,000 / 매입 1,425,000 / 평가손익 11,709 / 실현 74,065)
+        await AddMainScenarioAsync(client, (await CreateAsync(client, Body(account, name: "가", currentPrice: 72_000m))).Id);
+        // 나: 현재가 없음 → 매입금액 10,000으로 센다
+        await PostTradeAsync(client, (await CreateAsync(client, Body(account, name: "나"))).Id, Trade("Buy", "2026-03-02", quantity: 10, price: 1_000));
+        // 다: 다 팔았음 → 보유 합계에는 없고 실현손익(+50)만 더한다
+        var sold = (await CreateAsync(client, Body(account, name: "다", currentPrice: 999m))).Id;
+        await PostTradeAsync(client, sold, Trade("Buy", "2026-03-02", quantity: 1, price: 100));
+        await PostTradeAsync(client, sold, Trade("Sell", "2026-03-03", quantity: 1, price: 150));
+
+        var summary = await client.GetFromJsonAsync<SummaryDto>("/api/stocks/summary");
+
+        // 수익률은 현재가 있는 종목만: 11,709 ÷ 1,425,000 = 0.82%
+        Assert.Equal(new SummaryDto(1_450_000m, 1_435_000m, 11_709m, 0.82m, 74_115m, 0, 1), summary);
+    }
+
     // ---- 매수 / 매도 / 배당 ----
 
     private record TradeDto(int Id, string Date, string Type, decimal Quantity, decimal Price, decimal Amount, decimal Fee, decimal Tax, string? Memo, decimal NetAmount,
@@ -192,6 +218,25 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
     }
 
     [Fact]
+    public async Task Sell_SubmittedTwiceAtOnce_OnlyOneSaved()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var id = (await CreateAsync(client, Body(await CreateAccountAsync(client, "증권 계좌")))).Id;
+        await PostTradeAsync(client, id, Trade("Buy", "2026-03-02", quantity: 10, price: 1_000));
+
+        // "10주 매도"를 두 번 동시에 보낸다 (버튼 두 번 누름). 종목 잠금이 없으면 둘 다 통과해 -10주가 된다
+        var sell = Trade("Sell", "2026-03-03", quantity: 10, price: 1_000);
+        var responses = await Task.WhenAll(
+            client.PostAsJsonAsync($"/api/stocks/{id}/trades", sell),
+            client.PostAsJsonAsync($"/api/stocks/{id}/trades", sell));
+
+        Assert.Equal(
+            [HttpStatusCode.Created, HttpStatusCode.BadRequest],
+            responses.Select(r => r.StatusCode).Order().ToArray());
+        Assert.Equal(0m, (await ListAsync(client))[0].Quantity);
+    }
+
+    [Fact]
     public async Task UpdateOrDeleteBuy_CannotBreakLaterSell()
     {
         var client = await _server.RegisterAndLoginAsync();
@@ -218,7 +263,8 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
     public async Task Trade_RejectsInvalidInput()
     {
         var client = await _server.RegisterAndLoginAsync();
-        var id = (await CreateAsync(client, Body(await CreateAccountAsync(client, "증권 계좌")))).Id;
+        var account = await CreateAccountAsync(client, "증권 계좌");
+        var id = (await CreateAsync(client, Body(account))).Id;
         var url = $"/api/stocks/{id}/trades";
 
         await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Buy", "2999-01-01", quantity: 1, price: 1_000)), "date");
@@ -229,6 +275,12 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
         await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Dividend", "2026-03-02")), "amount");
         await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Dividend", "2026-03-02", amount: 1_000, tax: 1_001)), "tax");
         await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, new { date = "2026-03-02", quantity = 1, price = 1_000 }), "type");
+        // 매수에는 세금이 없다 (저장해도 예수금·손익에 안 들어가 숫자가 어긋난다)
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Buy", "2026-03-02", quantity: 1, price: 1_000, tax: 1)), "tax");
+        // 1조 정확히는 DB 칸 numeric(18,6)에 안 들어간다 → 500이 아니라 400
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Buy", "2026-03-02", quantity: 1_000_000_000_000m, price: 0.000001m)), "quantity");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(url, Trade("Buy", "2026-03-02", quantity: 1, price: 1_000_000_000_000m)), "price");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync("/api/stocks", Body(account, name: "큰값", currentPrice: 1_000_000_000_000m)), "currentPrice");
         // 없는 종목, 그리고 다른 종목의 거래 Id
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/stocks/999999/trades", Trade("Buy", "2026-03-02", quantity: 1, price: 1))).StatusCode);
         var other = (await CreateAsync(client, Body(await CreateAccountAsync(client, "다른 증권")))).Id;
@@ -351,9 +403,26 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
             .Content.ReadFromJsonAsync<TradeDto>())!;
         Assert.Null(off.TransactionId);
         Assert.Null(await LedgerAsync(dividend.TransactionId));
-        var on = (await (await client.PutAsJsonAsync(url, Trade("Dividend", "2026-06-21", amount: 20_000)))
+        // 값을 보내지 않으면 지금 상태(꺼짐)를 유지한다 → 몰래 다시 생기지 않는다
+        var omitted = (await (await client.PutAsJsonAsync(url, Trade("Dividend", "2026-06-21", amount: 20_000)))
+            .Content.ReadFromJsonAsync<TradeDto>())!;
+        Assert.Null(omitted.TransactionId);
+        var on = (await (await client.PutAsJsonAsync(url, Trade("Dividend", "2026-06-21", amount: 20_000, recordAsIncome: true)))
             .Content.ReadFromJsonAsync<TradeDto>())!;
         Assert.Equal("배당", on.CategoryName);
+
+        // 가계부에서 이 수입을 지출로 바꿔 놓았어도, 배당을 고치면 다시 수입이 된다
+        await using (var db = _server.CreateDb())
+        {
+            await db.Transactions.IgnoreQueryFilters().Where(t => t.Id == on.TransactionId)
+                .ExecuteUpdateAsync(t => t.SetProperty(x => x.Type, Data.Entities.TransactionType.Expense));
+        }
+        (await client.PutAsJsonAsync(url, Trade("Dividend", "2026-06-21", amount: 20_000))).EnsureSuccessStatusCode();
+        await using (var db = _server.CreateDb())
+        {
+            Assert.Equal(Data.Entities.TransactionType.Income,
+                await db.Transactions.IgnoreQueryFilters().Where(t => t.Id == on.TransactionId).Select(t => t.Type).SingleAsync());
+        }
 
         // 배당 기록을 지우면 수입도 지운다
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(url)).StatusCode);

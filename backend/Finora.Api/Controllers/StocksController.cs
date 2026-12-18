@@ -13,6 +13,11 @@ public class StocksController(StockService stocks) : ControllerBase
     [HttpGet]
     public Task<List<StockResponse>> GetAll(CancellationToken cancellationToken) => stocks.GetAllAsync(cancellationToken);
 
+    // GET /api/stocks/summary — 투자 화면 합계 (평가금액·평가손익·수익률·실현손익·배당)
+    // "summary"는 {id:int}와 겹치지 않는다 (SavingsController 설명 참고)
+    [HttpGet("summary")]
+    public Task<StockSummaryResponse> GetSummary(CancellationToken cancellationToken) => stocks.GetSummaryAsync(cancellationToken);
+
     // GET /api/stocks/{id} — 종목 + 계산 결과 + 거래내역. 내 종목이 아니면 404
     [HttpGet("{id:int}")]
     public async Task<ActionResult<StockDetailResponse>> Get(int id, CancellationToken cancellationToken) =>

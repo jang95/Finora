@@ -38,6 +38,29 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         return stocks.Select(s => ToResponse(s, trades[s.Id])).ToList();
     }
 
+    // 투자 화면 합계. 종목별 계산(GetAllAsync)을 그대로 더한다 → 종목 목록과 합계가 어긋나지 않는다
+    public async Task<StockSummaryResponse> GetSummaryAsync(CancellationToken cancellationToken)
+    {
+        var stocks = await GetAllAsync(cancellationToken);
+        var holdings = stocks.Where(s => s.Quantity > 0).ToList();
+        var priced = holdings.Where(s => s.MarketValue is not null).ToList();
+
+        var pricedCost = priced.Sum(s => s.CostBasis);
+        var unrealized = priced.Sum(s => s.UnrealizedProfit!.Value);
+        // 수익률 = 평가손익 ÷ 매입금액 × 100 (StockCalculator와 같은 식, 같은 반올림)
+        decimal? returnRate = pricedCost == 0 ? null : Math.Round(unrealized / pricedCost * 100, 2, MidpointRounding.AwayFromZero);
+
+        return new StockSummaryResponse(
+            // ?? : 현재가가 없으면(null) 매입금액으로 센다
+            holdings.Sum(s => s.MarketValue ?? s.CostBasis),
+            holdings.Sum(s => s.CostBasis),
+            unrealized,
+            returnRate,
+            stocks.Sum(s => s.RealizedProfit),
+            stocks.Sum(s => s.DividendIncome),
+            holdings.Count - priced.Count);
+    }
+
     public async Task<ServiceResult<StockResponse>> CreateAsync(SaveStockRequest request, CancellationToken cancellationToken)
     {
         if (await ValidateAsync(request, existing: null, cancellationToken) is { } error)
@@ -109,6 +132,10 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         var stock = await db.Stocks.FirstOrDefaultAsync(s => s.Id == stockId, cancellationToken);
         if (stock is null) return ServiceResult<StockTradeResponse>.NotFound();
 
+        // 확인 → 저장 사이에 같은 종목의 다른 요청이 끼어들지 못하게 잠근다 (LockStockAsync 설명 참고)
+        await using var dbTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await LockStockAsync(stockId, cancellationToken);
+
         // 아직 저장하지 않은 새 거래는 Id가 없다. 같은 날 거래 중 "맨 마지막에 입력한 것"으로 보도록 가장 큰 Id를 임시로 준다
         var candidate = new StockTrade { Id = int.MaxValue, StockId = stockId };
         if (await CheckTradeAsync(candidate, request, cancellationToken) is { } error)
@@ -117,15 +144,20 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         var now = DateTime.UtcNow;
         var trade = new StockTrade { UserId = stock.UserId, StockId = stockId, CreatedAt = now };
         CopyTradeValues(candidate, trade, now);
-        if (await SyncDividendIncomeAsync(trade, stock.Name, request, now, cancellationToken) is { } incomeError)
+        if (await SyncDividendIncomeAsync(trade, stock.Name, request, recordByDefault: true, now, cancellationToken) is { } incomeError)
             return ServiceResult<StockTradeResponse>.Invalid(nameof(request.CategoryId), incomeError);
         db.StockTrades.Add(trade);
         await db.SaveChangesAsync(cancellationToken);
+        // Commit: 여기까지의 변경을 확정하고 잠금을 푼다. Commit 전에 return하면 await using이 취소(Rollback)한다
+        await dbTransaction.CommitAsync(cancellationToken);
         return ServiceResult<StockTradeResponse>.Ok(await ToSavedTradeResponseAsync(trade, cancellationToken));
     }
 
     public async Task<ServiceResult<StockTradeResponse>> UpdateTradeAsync(int stockId, int tradeId, SaveStockTradeRequest request, CancellationToken cancellationToken)
     {
+        await using var dbTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // 남의 종목 Id면 잠글 줄이 없어서(Global Query Filter 밖이지만 Id로만 잠근다) 아무것도 잠기지 않고, 아래에서 404가 된다
+        await LockStockAsync(stockId, cancellationToken);
         // 종목 Id와 거래 Id가 서로 맞아야 한다 (다른 종목의 거래 Id를 섞어 보내면 404)
         var trade = await db.StockTrades
             .Include(t => t.Transaction)
@@ -138,17 +170,23 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         if (await CheckTradeAsync(candidate, request, cancellationToken) is { } error)
             return ServiceResult<StockTradeResponse>.Invalid(error.Field, error.Message);
 
+        // "가계부 수입으로도 기록"을 보내지 않았을 때의 기본값: 지금 연결 상태를 유지한다.
+        // 가계부에서 수입을 지웠거나 처음에 끄고 기록했으면, 수정할 때 몰래 다시 생기지 않게 한다. 매수·매도를 배당으로 바꾸면 켬
+        var recordByDefault = trade.Type != StockTradeType.Dividend || trade.TransactionId is not null;
         var now = DateTime.UtcNow;
         CopyTradeValues(candidate, trade, now);
         // 실패해서 여기서 돌아가도 SaveChanges를 부르지 않으므로, 위에서 바꾼 값은 DB에 저장되지 않는다
-        if (await SyncDividendIncomeAsync(trade, trade.Stock.Name, request, now, cancellationToken) is { } incomeError)
+        if (await SyncDividendIncomeAsync(trade, trade.Stock.Name, request, recordByDefault, now, cancellationToken) is { } incomeError)
             return ServiceResult<StockTradeResponse>.Invalid(nameof(request.CategoryId), incomeError);
         await db.SaveChangesAsync(cancellationToken);
+        await dbTransaction.CommitAsync(cancellationToken);
         return ServiceResult<StockTradeResponse>.Ok(await ToSavedTradeResponseAsync(trade, cancellationToken));
     }
 
     public async Task<ServiceResult<bool>> DeleteTradeAsync(int stockId, int tradeId, CancellationToken cancellationToken)
     {
+        await using var dbTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await LockStockAsync(stockId, cancellationToken);
         var trade = await db.StockTrades.Include(t => t.Transaction).FirstOrDefaultAsync(t => t.Id == tradeId && t.StockId == stockId, cancellationToken);
         if (trade is null) return ServiceResult<bool>.NotFound();
 
@@ -161,19 +199,29 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         if (trade.Transaction is not null) db.Transactions.Remove(trade.Transaction);
         db.StockTrades.Remove(trade);
         await db.SaveChangesAsync(cancellationToken);
+        await dbTransaction.CommitAsync(cancellationToken);
         return ServiceResult<bool>.Ok(true);
     }
 
     // ---- 내부 도우미 ----
 
+    // 종목 한 줄을 잠근다 (PostgreSQL SELECT ... FOR UPDATE). 트랜잭션 안에서만 의미가 있고, Commit/Rollback 때 풀린다.
+    // 왜: 10주를 가진 채 "10주 매도"를 두 번 빨리 누르면, 두 요청이 모두 "10주 있음"을 읽고 통과해 -10주가 될 수 있다.
+    //   먼저 온 요청이 잠그면 두 번째 요청은 Commit까지 기다렸다가 저장된 매도를 보고 "보유수량보다 많음"으로 거절된다.
+    // SqlQuery<int>: 결과 열 이름이 "Value"인 숫자 목록을 읽는다. {stockId}는 문자열로 붙지 않고 SQL 매개변수로 들어간다(SQL 주입 방지)
+    private async Task LockStockAsync(int stockId, CancellationToken cancellationToken) =>
+        await db.Database
+            .SqlQuery<int>($"SELECT \"Id\" AS \"Value\" FROM \"Stocks\" WHERE \"Id\" = {stockId} FOR UPDATE")
+            .ToListAsync(cancellationToken);
+
     // 배당 ↔ 가계부 수입을 맞춘다 (결정 D31). 문제가 없으면 null, 카테고리가 틀렸으면 오류 문구
     // - 배당 + 함께 기록(기본 켬) + 세후 금액이 0보다 큼 → 수입 거래를 만들거나 고친다 (날짜·세후 금액·카테고리·메모)
     // - 그 밖(매수·매도로 바꿈, 함께 기록 끔) → 연결된 수입 거래가 있으면 지운다
     // 수입 거래의 계좌(AccountId)는 비워 둔다: 배당금은 이미 증권 계좌 예수금에 들어가서, 계좌에도 더하면 두 번 센다
-    private async Task<string?> SyncDividendIncomeAsync(StockTrade trade, string stockName, SaveStockTradeRequest request, DateTime now, CancellationToken cancellationToken)
+    private async Task<string?> SyncDividendIncomeAsync(StockTrade trade, string stockName, SaveStockTradeRequest request, bool recordByDefault, DateTime now, CancellationToken cancellationToken)
     {
         var afterTax = StockCalculator.NetAmount(trade);
-        var wantsIncome = trade.Type == StockTradeType.Dividend && (request.RecordAsIncome ?? true) && afterTax > 0;
+        var wantsIncome = trade.Type == StockTradeType.Dividend && (request.RecordAsIncome ?? recordByDefault) && afterTax > 0;
         if (!wantsIncome)
         {
             if (trade.Transaction is not null)
@@ -190,6 +238,8 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
 
         // ??= : 왼쪽이 null일 때만 오른쪽 값을 넣는다 (처음 기록할 때만 새 거래를 만든다)
         trade.Transaction ??= new Transaction { UserId = trade.UserId, Type = TransactionType.Income, CreatedAt = now };
+        // 가계부에서 이 거래를 지출로 바꿨더라도 배당은 항상 수입이다 (지출로 남으면 통계가 배당을 지출로 센다)
+        trade.Transaction.Type = TransactionType.Income;
         trade.Transaction.Date = trade.Date;
         trade.Transaction.Amount = afterTax;
         trade.Transaction.CategoryId = category.Id!.Value;
@@ -271,13 +321,14 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         {
             if (request.Quantity is not { } q) return (nameof(request.Quantity), "수량을 입력하세요.");
             if (q <= 0) return (nameof(request.Quantity), "수량은 0보다 커야 합니다.");
-            if (q > TransactionService.MaxAmount) return (nameof(request.Quantity), "수량이 너무 큽니다.");
+            // >= : DB 칸 numeric(18,6)은 999,999,999,999.999999까지라 1조 정확히는 들어가지 않는다
+            if (q >= TransactionService.MaxAmount) return (nameof(request.Quantity), "수량이 너무 큽니다.");
             // 소수 주(해외 소수점 거래)를 위해 소수 여섯째 자리까지 (DB numeric(18,6))
             if (q != decimal.Round(q, 6)) return (nameof(request.Quantity), "수량은 소수 여섯째 자리까지 입력할 수 있습니다.");
 
             if (request.Price is not { } p) return (nameof(request.Price), "단가를 입력하세요.");
             if (p <= 0) return (nameof(request.Price), "단가는 0보다 커야 합니다.");
-            if (p > TransactionService.MaxAmount) return (nameof(request.Price), "단가가 너무 큽니다.");
+            if (p >= TransactionService.MaxAmount) return (nameof(request.Price), "단가가 너무 큽니다.");
             if (p != decimal.Round(p, 6)) return (nameof(request.Price), "단가는 소수 여섯째 자리까지 입력할 수 있습니다.");
             // 거래 금액(수량 × 단가)도 상한 안이어야 한다
             if (q * p > TransactionService.MaxAmount) return (nameof(request.Quantity), "거래 금액이 너무 큽니다.");
@@ -288,6 +339,8 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         var tax = request.Tax ?? 0;
         if (MoneyError(fee, mustBePositive: false) is { } feeError) return (nameof(request.Fee), feeError);
         if (MoneyError(tax, mustBePositive: false) is { } taxError) return (nameof(request.Tax), taxError);
+        // 매수에는 세금이 없다 (증권거래세는 팔 때만). 받으면 저장만 되고 예수금·손익 어디에도 안 들어가 숫자가 어긋난다
+        if (type == StockTradeType.Buy && tax != 0) return (nameof(request.Tax), "매수에는 세금을 입력하지 않습니다.");
         if (type == StockTradeType.Dividend && tax + fee > amount) return (nameof(request.Tax), "세금과 수수료가 배당금보다 클 수 없습니다.");
 
         candidate.Date = date;
@@ -387,6 +440,8 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         var account = await db.Accounts.FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
         if (account is null) return (nameof(request.AccountId), "증권 계좌를 선택하세요.");
         if (account.Type != AccountType.Brokerage) return (nameof(request.AccountId), "증권 계좌만 선택할 수 있습니다.");
+        // 사용하지 않는 계좌에는 새로 넣지 않는다 (TransactionService와 같은 규칙). 이미 그 계좌에 있던 종목은 그대로 고칠 수 있다
+        if (!account.IsActive && existing?.AccountId != accountId) return (nameof(request.AccountId), "사용하지 않는 계좌입니다.");
 
         // 거래가 생긴 뒤 계좌를 바꾸면 매수·매도 돈이 어느 계좌에서 오갔는지가 통째로 바뀐다 (다음 단계에서 예수금에 반영)
         if (existing is not null && existing.AccountId != accountId
@@ -404,7 +459,7 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         {
             // 상장폐지 등으로 0원일 수 있어서 0은 받는다
             if (price < 0) return (nameof(request.CurrentPrice), "현재가는 0 이상이어야 합니다.");
-            if (price > TransactionService.MaxAmount) return (nameof(request.CurrentPrice), "현재가가 너무 큽니다.");
+            if (price >= TransactionService.MaxAmount) return (nameof(request.CurrentPrice), "현재가가 너무 큽니다.");
             if (price != decimal.Round(price, 6)) return (nameof(request.CurrentPrice), "현재가는 소수 여섯째 자리까지 입력할 수 있습니다.");
         }
 
