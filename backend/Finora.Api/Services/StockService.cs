@@ -17,6 +17,9 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
 
     private const string DuplicateNameMessage = "이 계좌에 같은 이름의 종목이 이미 있습니다.";
 
+    // 배당 수입의 기본 카테고리 이름 (DefaultCategories, Migration AddStockDividendIncome이 넣는다)
+    private const string DividendCategoryName = "배당";
+
     // 목록: 계좌별로, 그 안에서는 등록한 순서
     public async Task<List<StockResponse>> GetAllAsync(CancellationToken cancellationToken)
     {
@@ -69,12 +72,18 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         return ServiceResult<StockResponse>.Ok(await GetResponseAsync(id, cancellationToken));
     }
 
-    // 종목을 지우면 거래내역도 함께 지워진다 (DB Cascade, FinoraDbContext 설명 참고)
+    // 종목을 지우면 거래내역도 함께 지워진다 (DB Cascade, FinoraDbContext 설명 참고).
+    // 배당과 함께 기록한 가계부 수입은 Cascade로 지워지지 않으므로(연결만 끊긴다) 여기서 같이 지운다 (SavingService.DeleteAsync와 같음)
     public async Task<ServiceResult<bool>> DeleteAsync(int id, CancellationToken cancellationToken)
     {
         var stock = await db.Stocks.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
         if (stock is null) return ServiceResult<bool>.NotFound();
 
+        var linkedTransactions = await db.StockTrades
+            .Where(t => t.StockId == id && t.Transaction != null)
+            .Select(t => t.Transaction!)
+            .ToListAsync(cancellationToken);
+        db.Transactions.RemoveRange(linkedTransactions);
         db.Stocks.Remove(stock);
         await db.SaveChangesAsync(cancellationToken);
         return ServiceResult<bool>.Ok(true);
@@ -86,7 +95,9 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         if (!await db.Stocks.AnyAsync(s => s.Id == id, cancellationToken)) return ServiceResult<StockDetailResponse>.NotFound();
 
         var stock = await GetResponseAsync(id, cancellationToken);
+        // ThenInclude: Include로 불러온 것(배당 수입 거래)의 탐색 속성(카테고리)을 한 단계 더 JOIN한다
         var trades = await db.StockTrades.AsNoTracking()
+            .Include(t => t.Transaction).ThenInclude(x => x!.Category)
             .Where(t => t.StockId == id)
             .OrderByDescending(t => t.Date).ThenByDescending(t => t.Id)
             .ToListAsync(cancellationToken);
@@ -106,15 +117,20 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         var now = DateTime.UtcNow;
         var trade = new StockTrade { UserId = stock.UserId, StockId = stockId, CreatedAt = now };
         CopyTradeValues(candidate, trade, now);
+        if (await SyncDividendIncomeAsync(trade, stock.Name, request, now, cancellationToken) is { } incomeError)
+            return ServiceResult<StockTradeResponse>.Invalid(nameof(request.CategoryId), incomeError);
         db.StockTrades.Add(trade);
         await db.SaveChangesAsync(cancellationToken);
-        return ServiceResult<StockTradeResponse>.Ok(ToTradeResponse(trade));
+        return ServiceResult<StockTradeResponse>.Ok(await ToSavedTradeResponseAsync(trade, cancellationToken));
     }
 
     public async Task<ServiceResult<StockTradeResponse>> UpdateTradeAsync(int stockId, int tradeId, SaveStockTradeRequest request, CancellationToken cancellationToken)
     {
         // 종목 Id와 거래 Id가 서로 맞아야 한다 (다른 종목의 거래 Id를 섞어 보내면 404)
-        var trade = await db.StockTrades.FirstOrDefaultAsync(t => t.Id == tradeId && t.StockId == stockId, cancellationToken);
+        var trade = await db.StockTrades
+            .Include(t => t.Transaction)
+            .Include(t => t.Stock)
+            .FirstOrDefaultAsync(t => t.Id == tradeId && t.StockId == stockId, cancellationToken);
         if (trade is null) return ServiceResult<StockTradeResponse>.NotFound();
 
         // 고친 값을 바로 trade에 넣지 않고 복사본(candidate)으로 먼저 확인한다. 확인에 실패하면 원래 거래는 그대로다
@@ -122,14 +138,18 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         if (await CheckTradeAsync(candidate, request, cancellationToken) is { } error)
             return ServiceResult<StockTradeResponse>.Invalid(error.Field, error.Message);
 
-        CopyTradeValues(candidate, trade, DateTime.UtcNow);
+        var now = DateTime.UtcNow;
+        CopyTradeValues(candidate, trade, now);
+        // 실패해서 여기서 돌아가도 SaveChanges를 부르지 않으므로, 위에서 바꾼 값은 DB에 저장되지 않는다
+        if (await SyncDividendIncomeAsync(trade, trade.Stock.Name, request, now, cancellationToken) is { } incomeError)
+            return ServiceResult<StockTradeResponse>.Invalid(nameof(request.CategoryId), incomeError);
         await db.SaveChangesAsync(cancellationToken);
-        return ServiceResult<StockTradeResponse>.Ok(ToTradeResponse(trade));
+        return ServiceResult<StockTradeResponse>.Ok(await ToSavedTradeResponseAsync(trade, cancellationToken));
     }
 
     public async Task<ServiceResult<bool>> DeleteTradeAsync(int stockId, int tradeId, CancellationToken cancellationToken)
     {
-        var trade = await db.StockTrades.FirstOrDefaultAsync(t => t.Id == tradeId && t.StockId == stockId, cancellationToken);
+        var trade = await db.StockTrades.Include(t => t.Transaction).FirstOrDefaultAsync(t => t.Id == tradeId && t.StockId == stockId, cancellationToken);
         if (trade is null) return ServiceResult<bool>.NotFound();
 
         // 매수를 지우면 그 뒤의 매도가 "가진 것보다 많이 판 것"이 될 수 있다 → 지우지 않고 409로 알려준다
@@ -137,12 +157,78 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         if (StockCalculator.FindOversell(rest) is { } oversell)
             return ServiceResult<bool>.Conflict($"이 거래를 지우면 {oversell.Date:yyyy-MM-dd} 매도 수량이 그날 보유수량보다 많아집니다. 매도 거래를 먼저 고치거나 지우세요.");
 
+        // 배당과 함께 기록한 가계부 수입도 같이 지운다
+        if (trade.Transaction is not null) db.Transactions.Remove(trade.Transaction);
         db.StockTrades.Remove(trade);
         await db.SaveChangesAsync(cancellationToken);
         return ServiceResult<bool>.Ok(true);
     }
 
     // ---- 내부 도우미 ----
+
+    // 배당 ↔ 가계부 수입을 맞춘다 (결정 D31). 문제가 없으면 null, 카테고리가 틀렸으면 오류 문구
+    // - 배당 + 함께 기록(기본 켬) + 세후 금액이 0보다 큼 → 수입 거래를 만들거나 고친다 (날짜·세후 금액·카테고리·메모)
+    // - 그 밖(매수·매도로 바꿈, 함께 기록 끔) → 연결된 수입 거래가 있으면 지운다
+    // 수입 거래의 계좌(AccountId)는 비워 둔다: 배당금은 이미 증권 계좌 예수금에 들어가서, 계좌에도 더하면 두 번 센다
+    private async Task<string?> SyncDividendIncomeAsync(StockTrade trade, string stockName, SaveStockTradeRequest request, DateTime now, CancellationToken cancellationToken)
+    {
+        var afterTax = StockCalculator.NetAmount(trade);
+        var wantsIncome = trade.Type == StockTradeType.Dividend && (request.RecordAsIncome ?? true) && afterTax > 0;
+        if (!wantsIncome)
+        {
+            if (trade.Transaction is not null)
+            {
+                db.Transactions.Remove(trade.Transaction);
+                trade.Transaction = null;
+            }
+            return null;
+        }
+
+        // 카테고리: 요청한 것 → 지금 연결된 수입의 카테고리 → 내 "배당" 수입 카테고리 순서로 정한다
+        var category = await ResolveDividendCategoryAsync(request.CategoryId ?? trade.Transaction?.CategoryId, cancellationToken);
+        if (category.Error is not null) return category.Error;
+
+        // ??= : 왼쪽이 null일 때만 오른쪽 값을 넣는다 (처음 기록할 때만 새 거래를 만든다)
+        trade.Transaction ??= new Transaction { UserId = trade.UserId, Type = TransactionType.Income, CreatedAt = now };
+        trade.Transaction.Date = trade.Date;
+        trade.Transaction.Amount = afterTax;
+        trade.Transaction.CategoryId = category.Id!.Value;
+        trade.Transaction.Memo = trade.Memo ?? $"{stockName} {DividendCategoryName}";
+        trade.Transaction.UpdatedAt = now;
+        return null;
+    }
+
+    // 배당 수입의 카테고리. SavingService.ResolveIncomeCategoryAsync와 같은 확인 (요청한 Id가 내 수입 카테고리인지, 없으면 기본값)
+    private async Task<(int? Id, string? Error)> ResolveDividendCategoryAsync(int? categoryId, CancellationToken cancellationToken)
+    {
+        if (categoryId is not null)
+        {
+            var type = await db.Categories
+                .Where(c => c.Id == categoryId)
+                .Select(c => (CategoryType?)c.Type)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (type is null) return (null, "카테고리를 찾을 수 없습니다.");
+            if (type != CategoryType.Income) return (null, "배당은 수입 카테고리를 선택하세요.");
+            return (categoryId, null);
+        }
+
+        var defaultId = await db.Categories
+            .Where(c => c.Type == CategoryType.Income && c.ParentId == null && c.Name == DividendCategoryName)
+            .Select(c => (int?)c.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        return defaultId is null
+            ? (null, $"\"{DividendCategoryName}\" 수입 카테고리가 없습니다. 수입 카테고리를 선택하세요.")
+            : (defaultId, null);
+    }
+
+    // 저장한 거래 → 응답. 카테고리 이름을 보여주려고 연결된 수입 거래의 카테고리를 불러온다
+    // Reference(...).LoadAsync: 이미 가진 엔티티의 탐색 속성 하나만 나중에 따로 불러온다 (Include를 못 쓴 경우)
+    private async Task<StockTradeResponse> ToSavedTradeResponseAsync(StockTrade trade, CancellationToken cancellationToken)
+    {
+        if (trade.Transaction is not null)
+            await db.Entry(trade.Transaction).Reference(t => t.Category).LoadAsync(cancellationToken);
+        return ToTradeResponse(trade);
+    }
 
     // 요청 값을 검사하고 candidate에 채운다. 그다음 "이 거래가 들어간 뒤의 거래 목록"으로 보유수량을 넘겨 파는지 확인한다.
     // 문제가 없으면 null
@@ -202,7 +288,7 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         var tax = request.Tax ?? 0;
         if (MoneyError(fee, mustBePositive: false) is { } feeError) return (nameof(request.Fee), feeError);
         if (MoneyError(tax, mustBePositive: false) is { } taxError) return (nameof(request.Tax), taxError);
-        if (type == StockTradeType.Dividend && tax > amount) return (nameof(request.Tax), "세금이 배당금보다 클 수 없습니다.");
+        if (type == StockTradeType.Dividend && tax + fee > amount) return (nameof(request.Tax), "세금과 수수료가 배당금보다 클 수 없습니다.");
 
         candidate.Date = date;
         candidate.Type = type;
@@ -240,7 +326,8 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
     }
 
     private static StockTradeResponse ToTradeResponse(StockTrade t) => new(
-        t.Id, t.Date, t.Type, t.Quantity, t.Price, t.Amount, t.Fee, t.Tax, t.Memo, StockCalculator.NetAmount(t));
+        t.Id, t.Date, t.Type, t.Quantity, t.Price, t.Amount, t.Fee, t.Tax, t.Memo, StockCalculator.NetAmount(t),
+        t.TransactionId, t.Transaction?.CategoryId, t.Transaction?.Category?.Name);
 
 
     // 종목 + 그 거래 → 응답. 보유수량·손익은 저장하지 않고 여기서 매번 계산한다 (결정 D31)

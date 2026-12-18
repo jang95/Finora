@@ -42,6 +42,12 @@ public class StockTrade
 
     public string? Memo { get; set; }
 
+    // 배당을 가계부 수입(세후)으로 함께 기록했을 때 그 거래 (결정 D31). 매수·매도는 항상 null
+    // 그 수입 거래는 계좌를 연결하지 않는다: 배당금은 이미 증권 계좌 예수금(NetAmount)에 들어가서, 계좌에도 더하면 두 번 센다
+    public int? TransactionId { get; set; }
+
+    public Transaction? Transaction { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }

@@ -475,6 +475,9 @@ namespace Finora.Api.Data.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<int?>("TransactionId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Type")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -490,6 +493,9 @@ namespace Finora.Api.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("StockId");
+
+                    b.HasIndex("TransactionId")
+                        .IsUnique();
 
                     b.HasIndex("UserId", "Date");
 
@@ -773,17 +779,26 @@ namespace Finora.Api.Data.Migrations
 
             modelBuilder.Entity("Finora.Api.Data.Entities.StockTrade", b =>
                 {
-                    b.HasOne("Finora.Api.Data.Entities.Stock", null)
+                    b.HasOne("Finora.Api.Data.Entities.Stock", "Stock")
                         .WithMany()
                         .HasForeignKey("StockId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("Finora.Api.Data.Entities.Transaction", "Transaction")
+                        .WithMany()
+                        .HasForeignKey("TransactionId")
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("Finora.Api.Data.Entities.FinoraUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Stock");
+
+                    b.Navigation("Transaction");
                 });
 
             modelBuilder.Entity("Finora.Api.Data.Entities.Transaction", b =>

@@ -429,6 +429,11 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
         var accountB = (await (await clientB.PostAsJsonAsync("/api/accounts", accountBody)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
         var stockB = (await (await clientB.PostAsJsonAsync("/api/stocks", new { accountId = accountB, name = "가짜전자" })).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
         Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/stocks/{stockB}/trades/{tradeA}")).StatusCode);
+        // B의 배당을 A의 "배당" 카테고리로 기록할 수 없다 (남의 카테고리는 없는 것과 같다)
+        var dividendCategoryA = (await clientA.GetFromJsonAsync<List<CategoryDto>>("/api/categories"))!.Single(c => c.Name == "배당").Id;
+        var dividendB = await clientB.PostAsJsonAsync($"/api/stocks/{stockB}/trades",
+            new { type = "Dividend", date = "2026-06-20", amount = 1000, categoryId = dividendCategoryA });
+        Assert.Equal(HttpStatusCode.BadRequest, dividendB.StatusCode);
 
         Assert.Equal(1, (await clientA.GetFromJsonAsync<JsonElement>("/api/stocks")).GetArrayLength());
         Assert.Equal(10m, (await clientA.GetFromJsonAsync<JsonElement>($"/api/stocks/{stockA}")).GetProperty("stock").GetProperty("quantity").GetDecimal());

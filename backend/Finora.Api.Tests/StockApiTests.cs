@@ -147,13 +147,15 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
 
     // ---- 매수 / 매도 / 배당 ----
 
-    private record TradeDto(int Id, string Date, string Type, decimal Quantity, decimal Price, decimal Amount, decimal Fee, decimal Tax, string? Memo, decimal NetAmount);
+    private record TradeDto(int Id, string Date, string Type, decimal Quantity, decimal Price, decimal Amount, decimal Fee, decimal Tax, string? Memo, decimal NetAmount,
+        int? TransactionId = null, int? CategoryId = null, string? CategoryName = null);
 
     private record DetailDto(StockDto Stock, List<TradeDto> Trades);
 
     private static object Trade(string type, string date, decimal? quantity = null, decimal? price = null,
-        decimal? amount = null, decimal? fee = null, decimal? tax = null, string? memo = null) =>
-        new { type, date, quantity, price, amount, fee, tax, memo };
+        decimal? amount = null, decimal? fee = null, decimal? tax = null, string? memo = null,
+        bool? recordAsIncome = null, int? categoryId = null) =>
+        new { type, date, quantity, price, amount, fee, tax, memo, recordAsIncome, categoryId };
 
     [Fact]
     public async Task Detail_ReturnsCalculationAndTradesNewestFirst()
@@ -283,6 +285,97 @@ public class StockApiTests(PostgresApiFactory factory) : IClassFixture<PostgresA
         Assert.Equal(10_000.01m, (await ListAsync(client))[0].CostBasis);
         // 보유수량에는 기준일 전 매수도 들어간다
         Assert.Equal(11m, (await ListAsync(client))[0].Quantity);
+    }
+
+    // ---- 배당 → 가계부 수입 (결정 D31: 세후 금액, 계좌는 연결하지 않음) ----
+
+    private record LedgerDto(decimal Amount, string Date, int? CategoryId, string? Memo, int? AccountId);
+
+    // 연결된 가계부 수입 거래 (없으면 null). 소유자 확인 없이 DB에서 바로 본다
+    private async Task<LedgerDto?> LedgerAsync(int? transactionId)
+    {
+        if (transactionId is null) return null;
+        await using var db = _server.CreateDb();
+        return await db.Transactions.IgnoreQueryFilters()
+            .Where(t => t.Id == transactionId)
+            .Select(t => new LedgerDto(t.Amount, t.Date.ToString(), t.CategoryId, t.Memo, t.AccountId))
+            .SingleOrDefaultAsync();
+    }
+
+    [Fact]
+    public async Task Dividend_RecordsAfterTaxIncomeWithoutAccount()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var account = await CreateAccountAsync(client, "증권 계좌", openingBalance: 100_000);
+        var id = (await CreateAsync(client, Body(account))).Id;
+
+        var dividend = await PostTradeAsync(client, id, Trade("Dividend", "2026-06-20", amount: 7_220, tax: 1_111));
+
+        // 기본 카테고리 "배당", 세후 6,109, 메모 "종목 이름 배당", 계좌 없음 (예수금에 이미 들어가서)
+        Assert.Equal("배당", dividend.CategoryName);
+        var ledger = (await LedgerAsync(dividend.TransactionId))!;
+        Assert.Equal(6_109m, ledger.Amount);
+        Assert.Equal("가짜전자 배당", ledger.Memo);
+        Assert.Null(ledger.AccountId);
+        // 예수금에는 한 번만 들어간다 (가계부 수입이 계좌에 연결되지 않았으므로)
+        Assert.Equal(106_109m, await BalanceAsync(client, account));
+        // 가계부에서 이 수입에 계좌를 붙이면 두 번 세게 되므로 막는다
+        var link = await client.PutAsJsonAsync($"/api/transactions/{dividend.TransactionId}",
+            new { date = "2026-06-20", type = "Income", categoryId = dividend.CategoryId, amount = 6_109, accountId = account });
+        await AssertFieldErrorAsync(link, "accountId");
+    }
+
+    [Fact]
+    public async Task Dividend_LedgerFollowsUpdateAndDelete()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var id = (await CreateAsync(client, Body(await CreateAccountAsync(client, "증권 계좌")))).Id;
+        var categories = await client.GetFromJsonAsync<JsonElement>("/api/categories");
+        var otherIncome = categories.EnumerateArray().Single(c => c.GetProperty("name").GetString() == "기타수입").GetProperty("id").GetInt32();
+        var expense = categories.EnumerateArray().First(c => c.GetProperty("type").GetString() == "Expense").GetProperty("id").GetInt32();
+
+        var dividend = await PostTradeAsync(client, id, Trade("Dividend", "2026-06-20", amount: 10_000, tax: 1_540, memo: "결산배당", categoryId: otherIncome));
+        Assert.Equal(("기타수입", "결산배당"), (dividend.CategoryName, (await LedgerAsync(dividend.TransactionId))!.Memo));
+
+        // 금액·날짜를 고치면 수입도 따라 바뀐다. 카테고리를 비워 보내면 지금 카테고리 유지
+        var url = $"/api/stocks/{id}/trades/{dividend.Id}";
+        (await client.PutAsJsonAsync(url, Trade("Dividend", "2026-06-21", amount: 20_000, tax: 3_080))).EnsureSuccessStatusCode();
+        var ledger = (await LedgerAsync(dividend.TransactionId))!;
+        Assert.Equal((16_920m, "2026-06-21", otherIncome), (ledger.Amount, ledger.Date, ledger.CategoryId));
+
+        // 지출 카테고리는 안 된다
+        await AssertFieldErrorAsync(await client.PutAsJsonAsync(url, Trade("Dividend", "2026-06-21", amount: 20_000, categoryId: expense)), "categoryId");
+
+        // 함께 기록을 끄면 수입이 지워지고, 다시 켜면 새로 생긴다
+        var off = (await (await client.PutAsJsonAsync(url, Trade("Dividend", "2026-06-21", amount: 20_000, recordAsIncome: false)))
+            .Content.ReadFromJsonAsync<TradeDto>())!;
+        Assert.Null(off.TransactionId);
+        Assert.Null(await LedgerAsync(dividend.TransactionId));
+        var on = (await (await client.PutAsJsonAsync(url, Trade("Dividend", "2026-06-21", amount: 20_000)))
+            .Content.ReadFromJsonAsync<TradeDto>())!;
+        Assert.Equal("배당", on.CategoryName);
+
+        // 배당 기록을 지우면 수입도 지운다
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(url)).StatusCode);
+        Assert.Null(await LedgerAsync(on.TransactionId));
+    }
+
+    [Fact]
+    public async Task Dividend_ChangedToBuyOrStockDeleted_RemovesLedgerIncome()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var id = (await CreateAsync(client, Body(await CreateAccountAsync(client, "증권 계좌")))).Id;
+        var first = await PostTradeAsync(client, id, Trade("Dividend", "2026-06-20", amount: 5_000));
+        var second = await PostTradeAsync(client, id, Trade("Dividend", "2026-07-20", amount: 5_000));
+
+        // 배당을 매수로 바꾸면 수입이 아니게 된다
+        var changed = await client.PutAsJsonAsync($"/api/stocks/{id}/trades/{first.Id}", Trade("Buy", "2026-06-20", quantity: 1, price: 1_000));
+        Assert.Null((await changed.Content.ReadFromJsonAsync<TradeDto>())!.TransactionId);
+        Assert.Null(await LedgerAsync(first.TransactionId));
+
+        // 종목을 지우면 남은 배당의 수입도 함께 지운다
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/stocks/{id}")).StatusCode);
+        Assert.Null(await LedgerAsync(second.TransactionId));
     }
 
     // ---- 테스트 도우미 ----

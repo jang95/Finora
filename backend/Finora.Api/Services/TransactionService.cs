@@ -212,6 +212,9 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
         // 저금 이자 수입은 돈이 저금 안에 쌓여 있다. 계좌에도 더하면 총자산(계좌 + 저금)에서 두 번 센다 (결정 D30)
         if (current is not null && await db.SavingEntries.AnyAsync(e => e.TransactionId == current.Id, cancellationToken))
             return Invalid(nameof(SaveTransactionRequest.AccountId), "저금 이자는 저금에 쌓이는 돈이라 계좌를 연결할 수 없습니다.");
+        // 주식 배당 수입도 같다: 배당금은 이미 증권 계좌 예수금에 들어가 있다 (결정 D31)
+        if (current is not null && await db.StockTrades.AnyAsync(t => t.TransactionId == current.Id, cancellationToken))
+            return Invalid(nameof(SaveTransactionRequest.AccountId), "주식 배당은 증권 계좌 예수금에 이미 들어가서 계좌를 연결할 수 없습니다.");
 
         return null;
     }

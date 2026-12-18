@@ -45,6 +45,9 @@ public record StockResponse(
 // - 매수·매도: Quantity(수량), Price(주당 단가) 필수. Amount는 쓰지 않는다
 // - 배당: Amount(세전 배당금 총액) 필수. Quantity·Price는 쓰지 않는다
 // - Fee(수수료)·Tax(매도는 증권거래세, 배당은 배당소득세): 비우면 0
+// - RecordAsIncome, CategoryId: 배당일 때만 쓴다 (SaveSavingEntryRequest의 이자와 같은 방식)
+//   RecordAsIncome — 가계부 수입(세후)으로도 기록할지 (비우면 켬)
+//   CategoryId — 그 수입의 카테고리. 비우면 내 "배당" 수입 카테고리 (수정할 때는 지금 카테고리 유지)
 public record SaveStockTradeRequest(
     [Required(ErrorMessage = "날짜를 입력하세요.")]
     DateOnly? Date,
@@ -57,7 +60,9 @@ public record SaveStockTradeRequest(
     decimal? Fee,
     decimal? Tax,
     [MaxLength(100, ErrorMessage = "메모는 100자 이하로 입력하세요.")]
-    string? Memo);
+    string? Memo,
+    bool? RecordAsIncome = null,
+    int? CategoryId = null);
 
 // 거래 한 건. NetAmount: 이 거래로 증권 계좌 현금(예수금)이 바뀐 금액 (Backend 계산)
 //   매수 −(수량 × 단가 + 수수료) / 매도 +(수량 × 단가 − 수수료 − 세금) / 배당 +(배당금 − 세금)
@@ -71,7 +76,10 @@ public record StockTradeResponse(
     decimal Fee,
     decimal Tax,
     string? Memo,
-    decimal NetAmount);
+    decimal NetAmount,
+    int? TransactionId,
+    int? CategoryId,
+    string? CategoryName);
 
 // GET /api/stocks/{id} — 종목 + 계산 결과 + 거래내역 (최근 거래 먼저)
 public record StockDetailResponse(StockResponse Stock, List<StockTradeResponse> Trades);

@@ -223,6 +223,13 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
                 .WithMany()
                 .HasForeignKey(x => x.StockId)
                 .OnDelete(DeleteBehavior.Cascade);
+            // 배당 수입 거래 하나는 배당 기록 하나에만 연결된다. 가계부에서 그 거래를 지우면 기록은 남기고 연결만 끊는다
+            // (SavingEntries의 이자 연결과 같은 규칙)
+            e.HasIndex(x => x.TransactionId).IsUnique();
+            e.HasOne(x => x.Transaction)
+                .WithMany()
+                .HasForeignKey(x => x.TransactionId)
+                .OnDelete(DeleteBehavior.SetNull);
 
             e.HasQueryFilter(x => x.UserId == CurrentUserId);
         });
