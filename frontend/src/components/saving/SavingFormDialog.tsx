@@ -135,7 +135,9 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
   const isPlannedRequired = isInstallment && paymentType !== 'Flexible'
 
   // 칸 이름은 종류에 따라 다르다 (같은 PlannedAmount라도 적금은 "월 납입액", 26주형은 "첫 주 금액")
-  const plannedBaseLabel = isFree ? '매달 넣을 금액' : paymentType === 'WeeklyIncreasing' ? '첫 주 금액' : '월 납입액'
+  // 청약은 납입 방식이 없어서, 적금에서 26주형을 골랐다가 청약으로 바꿔도 "첫 주 금액"이 되지 않게 종류를 먼저 본다
+  const plannedBaseLabel =
+    isFree || isHousing ? '매달 넣을 금액' : paymentType === 'WeeklyIncreasing' ? '첫 주 금액' : '월 납입액'
   // 선택 칸은 이름에 "(선택)"을 붙인다 (목표일·연이율 칸과 같은 표시 방식)
   const plannedLabel = isPlannedRequired ? plannedBaseLabel : `${plannedBaseLabel} (선택)`
   const openingLabel = isDeposit ? '원금' : '지금까지 넣은 금액'
@@ -411,7 +413,11 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
         <Field
           id="openingAmount"
           label={openingLabel}
-          hint="현재 금액에는 들어가지만, 이번 달 저금 합계에는 들어가지 않습니다."
+          hint={
+            isHousing
+              ? '기존 청약통장에서 옮겨 온 금액(전환원금)으로 보고 일반 청약 금리로 계산합니다. 현재 금액에는 들어가지만, 이번 달 저금 합계에는 들어가지 않습니다.'
+              : '현재 금액에는 들어가지만, 이번 달 저금 합계에는 들어가지 않습니다.'
+          }
         >
           <AmountInput id="openingAmount" required value={openingAmount} onChange={setOpeningAmount} />
           {/* 정액·26주형 적금은 납입 회차로 기존 금액을 계산할 수 있다 (자유적립은 회차마다 금액이 달라 직접 입력) */}

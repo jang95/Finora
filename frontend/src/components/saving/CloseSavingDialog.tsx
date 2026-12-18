@@ -128,7 +128,8 @@ function CloseSavingForm({ closeType, saving, accounts, onSubmit, onCancel }: Cl
         <AmountInput id="closeInterest" value={interest} onChange={setInterest} />
         {expectedAfterTax && (
           <p className="text-xs text-muted-foreground">
-            예상 이자 <MoneyText amount={expectedAfterTax.interest} /> − 세금{' '}
+            {/* 예상 값은 Backend가 오늘 날짜로 계산한 것이라, 해지일을 바꿔도 그대로다 */}
+            오늘 기준 예상 이자 <MoneyText amount={expectedAfterTax.interest} /> − 세금{' '}
             <MoneyText amount={expectedAfterTax.tax} />. 통장에 실제로 들어온 이자를 적으세요.
           </p>
         )}

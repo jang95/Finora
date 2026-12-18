@@ -80,6 +80,10 @@ public static class SavingCalculator
     private static SavingCalculation CalculateHousing(
         Saving saving, IReadOnlyList<SavingEntry> entries, decimal paid, decimal balance, DateOnly today)
     {
+        // 해지(출금)로 끝난 청약은 "오늘 해지하면" 값이 의미가 없다. 그대로 계산하면 해지 뒤에도 이자가 계속 늘어나므로 예상 값을 비운다
+        if (saving.Status != SavingStatus.Active)
+            return new SavingCalculation(paid, null, null, null, null, null, null, null, null, null);
+
         var generalRate = HousingRates.Rate(saving.StartDate, today, youth: false);
         var depositRate = HousingRates.Rate(saving.StartDate, today, saving.IsYouthHousing);
 

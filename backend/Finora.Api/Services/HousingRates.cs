@@ -23,7 +23,9 @@ public static class HousingRates
         // "1개월 이내 무이자": 가입일 + 1달이 지나야 이자가 붙는다
         if (today <= start.AddMonths(1)) return 0m;
         var years = SavingCalculator.FullMonths(start, today) / 12;
-        if (youth && years >= 2 && years < 10) return 4.5m;
+        // "2년 이상 ~ 10년 이내": 정확히 10년 되는 날까지 포함한다 (years < 10으로 쓰면 그날이 빠진다)
+        // 근사: 10년을 넘기면 앞 10년분도 3.1%로 계산한다 (실제로는 넘은 기간만 3.1%일 수 있다)
+        if (youth && years >= 2 && today <= start.AddYears(10)) return 4.5m;
         return years switch
         {
             0 => 2.3m,

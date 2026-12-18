@@ -464,7 +464,11 @@ function SavingHero({ saving, showPlan }: { saving: Saving; showPlan: boolean })
             <span className="text-4xl font-bold tracking-tight tabular-nums sm:text-5xl dark:text-primary">
               {daysLeft > 0 ? `D-${daysLeft}` : daysLeft === 0 ? 'D-DAY' : `D+${-daysLeft}`}
             </span>
-            <span className="text-sm font-medium opacity-80">{isFree ? '목표일까지' : '만기까지'}</span>
+            {/* 날짜가 지났으면(D+) "까지" 대신 "지남" */}
+            <span className="text-sm font-medium opacity-80">
+              {isFree ? '목표일' : '만기'}
+              {daysLeft >= 0 ? '까지' : ' 지남'}
+            </span>
           </div>
         )}
       </CardContent>
@@ -483,8 +487,9 @@ function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan
 
   return (
     <div className="flex flex-col gap-4">
-      {/* 모바일 2열, sm 이상 3열. 예상 수령액 타일만 2칸(col-span-2)을 차지해 눈에 띄게 한다 */}
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+      {/* 모바일 2열, sm 이상 3열. lg부터는 오른쪽에 기록 패널이 붙어 칸이 좁아지므로 다시 2열, 아주 넓은 화면(2xl)에서 3열.
+          예상 수령액 타일만 2칸(col-span-2)을 차지해 눈에 띄게 한다 */}
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-2 2xl:grid-cols-3">
         {showPlan && calc.expectedReceive !== undefined && (
           <StatTile icon={HandCoins} tone="primary" label={`${expectedPrefix} 수령액 (세후)`} highlight>
             <MoneyText amount={calc.expectedReceive} />
@@ -637,8 +642,10 @@ const ENTRY_STYLES: Record<SavingEntry['type'], { icon: LucideIcon; tone: Tone }
 
 // 기록 한 줄. 출금은 빼는 돈이라 −, 나머지(기존 금액·입금·이자)는 +로 보여준다.
 function EntryRow({ entry, onClick }: { entry: SavingEntry; onClick?: () => void }) {
+  // 올해 기록은 "10월 7일 (수)", 다른 해 기록은 연도까지 "2023년 1월 10일" ('YYYY-MM-DD' 앞 4글자가 연도)
+  const dateText = entry.date.slice(0, 4) === getToday().slice(0, 4) ? formatDate(entry.date) : formatFullDate(entry.date)
   // 계좌를 연결한 입금·출금은 계좌 이름도 보여준다 (결정 D35)
-  const detail = [formatDate(entry.date), entry.accountName, entry.memo, entry.transactionId !== undefined && '가계부 수입 연결']
+  const detail = [dateText, entry.accountName, entry.memo, entry.transactionId !== undefined && '가계부 수입 연결']
     .filter(Boolean)
     .join(' · ')
   const { icon: Icon, tone } = ENTRY_STYLES[entry.type]

@@ -20,7 +20,8 @@ public class HousingSavingTests
     [InlineData("2025-06-01", true, 2.8)]
     [InlineData("2026-01-10", true, 4.5)]
     [InlineData("2033-12-31", true, 4.5)]
-    [InlineData("2034-01-10", true, 3.1)]
+    [InlineData("2034-01-10", true, 4.5)] // 정확히 10년 되는 날까지 청년 금리
+    [InlineData("2034-01-11", true, 3.1)]
     public void Rate_DependsOnMembershipLength(string today, bool youth, decimal expected)
     {
         Assert.Equal(expected, HousingRates.Rate(Start, DateOnly.Parse(today), youth));
@@ -73,6 +74,58 @@ public class HousingSavingTests
         Assert.Equal(65_184m, result.ExpectedInterest);
         Assert.Equal(3.1m, result.HousingRate);
         Assert.Equal(36.7m, result.AmountProgress);
+    }
+
+    [Fact]
+    public void Calculate_YouthUnderTwoYears_UsesGeneralRate_FutureDepositEarnsNothing()
+    {
+        // 청년 통장이라도 가입 1년(2년 미만)에 해지하면 일반 금리 2.8%
+        // - 기존 금액 100만 원: 366일(2024년 윤년) × 2.8% → 28,076.71…
+        // - 2024-07-10 입금 10만 원: 184일 × 2.8% → 1,411.50…
+        // - 오늘 이후 날짜(2025-02-01) 입금 5만 원: 아직 일수가 없어 이자 0, 원금에는 들어간다
+        // 이자 29,488 / 세금 floor(29,488 × 0.154 = 4,541.15) = 4,541
+        var saving = NewHousing(youth: true);
+        var entries = new[]
+        {
+            Entry(SavingEntryType.Opening, Start, 1_000_000m),
+            Entry(SavingEntryType.Deposit, new DateOnly(2024, 7, 10), 100_000m),
+            Entry(SavingEntryType.Deposit, new DateOnly(2025, 2, 1), 50_000m),
+        };
+
+        var result = SavingCalculator.Calculate(saving, entries, today: new DateOnly(2025, 1, 10));
+
+        Assert.Equal(2.8m, result.HousingRate);
+        Assert.Equal(1_150_000m, result.PaidPrincipal);
+        Assert.Equal(29_488m, result.ExpectedInterest);
+        Assert.Equal(4_541m, result.ExpectedTax);
+    }
+
+    [Fact]
+    public void Calculate_WithinFirstMonth_NoInterest()
+    {
+        var saving = NewHousing(youth: false);
+        var entries = new[] { Entry(SavingEntryType.Opening, Start, 1_000_000m) };
+
+        var result = SavingCalculator.Calculate(saving, entries, today: new DateOnly(2024, 2, 10));
+
+        Assert.Equal(0m, result.HousingRate);
+        Assert.Equal(0m, result.ExpectedInterest);
+        Assert.Equal(1_000_000m, result.ExpectedReceive);
+    }
+
+    [Fact]
+    public void Calculate_ClosedHousing_NoExpectedValues()
+    {
+        // 해지해서 완료된 청약은 "오늘 해지하면" 값을 보여주지 않는다 (해지 뒤에도 이자가 늘어나는 것처럼 보이지 않게)
+        var saving = NewHousing(youth: false);
+        saving.Status = SavingStatus.Completed;
+        var entries = new[] { Entry(SavingEntryType.Opening, Start, 1_000_000m) };
+
+        var result = SavingCalculator.Calculate(saving, entries, today: new DateOnly(2026, 1, 10));
+
+        Assert.Null(result.ExpectedInterest);
+        Assert.Null(result.ExpectedReceive);
+        Assert.Null(result.HousingRate);
     }
 
     private static Saving NewHousing(bool youth) => new()
