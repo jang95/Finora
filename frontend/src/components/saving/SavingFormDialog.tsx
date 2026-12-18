@@ -77,7 +77,7 @@ function SavingFormDialog({ open, onOpenChange, ...formProps }: SavingFormDialog
           <DialogDescription>
             {isEdit
               ? '종류는 바꿀 수 없습니다. 금액·이자는 저장 후 다시 계산됩니다.'
-              : '자유저금·적금·예금을 등록하세요. 금액·이자는 저장 후 자동으로 계산됩니다.'}
+              : '자유저금·적금·예금·청약을 등록하세요. 금액·이자는 저장 후 자동으로 계산됩니다.'}
           </DialogDescription>
         </DialogHeader>
         {/* 닫히면 폼이 사라져서(unmount) 다시 열면 처음 값(등록이면 빈 칸, 수정이면 그 저금 값)부터 시작한다
@@ -117,6 +117,7 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
   const [interestMethod, setInterestMethod] = useState<InterestMethod>(saving?.interestMethod ?? 'Simple')
   const [taxType, setTaxType] = useState<SavingTaxType>(saving?.taxType ?? 'General')
   const [isHighIncome, setIsHighIncome] = useState(saving?.isHighIncome ?? false)
+  const [isYouthHousing, setIsYouthHousing] = useState(saving?.isYouthHousing ?? false)
   const [openingAmount, setOpeningAmount] = useState(toText(initialOpening))
   const [memo, setMemo] = useState(saving?.memo ?? '')
   const [isSaving, setIsSaving] = useState(false)
@@ -126,6 +127,10 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
   const isFree = kind === 'Free'
   const isInstallment = kind === 'Installment'
   const isDeposit = kind === 'Deposit'
+  // 청약: 만기일·연이율 칸이 없다. 금리는 Backend가 가입기간 구간 금리로 계산한다 (결정 D33)
+  const isHousing = kind === 'Housing'
+  // 목표 금액 칸: 자유저금, 청약(민영주택 예치기준금액 등)
+  const hasTarget = isFree || isHousing
   // 정액·26주형 적금은 계획 금액이 꼭 있어야 일정을 계산할 수 있다. 자유적립·자유저금은 선택
   const isPlannedRequired = isInstallment && paymentType !== 'Flexible'
 
@@ -151,12 +156,13 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
         kind,
         bankName: bankName.trim() || undefined,
         startDate,
-        maturityDate: maturityDate || undefined,
-        targetAmount: isFree ? toNumber(targetAmount) : undefined,
+        maturityDate: isHousing ? undefined : maturityDate || undefined,
+        targetAmount: hasTarget ? toNumber(targetAmount) : undefined,
         paymentType: isInstallment ? paymentType : undefined,
         plannedAmount: isDeposit ? undefined : toNumber(plannedAmount),
         // 연이율 "3.5"(%) → 3.5. 계산은 Backend decimal에서 한다 (결정 D4)
-        interestRate: toNumber(interestRate),
+        interestRate: isHousing ? undefined : toNumber(interestRate),
+        isYouthHousing: isHousing ? isYouthHousing : undefined,
         interestMethod,
         taxType,
         // 소득 구분은 상호금융일 때만 보낸다 (다른 유형이면 Backend도 false로 저장)
@@ -188,7 +194,7 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       {/* 종류 선택 (거래 폼의 지출/수입 버튼과 같은 방식) */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-4 gap-2">
         {KIND_OPTIONS.map((option) => (
           <Button
             key={option}
@@ -210,13 +216,21 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
           required
           maxLength={50}
           autoComplete="off"
-          placeholder={isFree ? '예: 여행 자금' : '예: ○○은행 정기적금'}
+          placeholder={isFree ? '예: 여행 자금' : isHousing ? '예: 주택청약종합저축' : '예: ○○은행 정기적금'}
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
       </Field>
 
-      <Field id="bankName" label="금융기관" hint="같은 금융기관 합계가 1억 원(예금자보호 한도)을 넘으면 알려드립니다.">
+      <Field
+        id="bankName"
+        label="금융기관"
+        hint={
+          isHousing
+            ? '청약은 예금자보호 대상이 아니라(주택도시기금, 정부 관리) 1억 원 합계에 넣지 않습니다.'
+            : '같은 금융기관 합계가 1억 원(예금자보호 한도)을 넘으면 알려드립니다.'
+        }
+      >
         <Input
           id="bankName"
           maxLength={50}
@@ -244,8 +258,16 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
         </Field>
       )}
 
-      {isFree && (
-        <Field id="targetAmount" label="목표 금액 (선택)">
+      {hasTarget && (
+        <Field
+          id="targetAmount"
+          label="목표 금액 (선택)"
+          hint={
+            isHousing
+              ? '민영주택 청약 예치기준금액을 적으면 진행률을 보여드립니다. 예: 서울·부산 85㎡ 이하 300만 원, 모든 면적 1,500만 원'
+              : undefined
+          }
+        >
           <AmountInput id="targetAmount" value={targetAmount} onChange={setTargetAmount} />
         </Field>
       )}
@@ -263,7 +285,7 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
         </Field>
       )}
 
-      {/* 날짜 두 칸은 PC에서 한 줄에 */}
+      {/* 날짜 두 칸은 PC에서 한 줄에. 청약은 만기가 없어서 가입일만 */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field id="startDate" label={isFree ? '시작일' : '가입일'}>
           <Input
@@ -274,46 +296,69 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
             onChange={(event) => setStartDate(event.target.value)}
           />
         </Field>
-        <Field id="maturityDate" label={isFree ? '목표일 (선택)' : '만기일'}>
-          {/* min: 시작일 이전 날짜는 달력에서 고를 수 없게 한다 (최종 검사는 Backend) */}
-          <Input
-            id="maturityDate"
-            type="date"
-            required={!isFree}
-            min={startDate}
-            value={maturityDate}
-            onChange={(event) => setMaturityDate(event.target.value)}
-          />
-        </Field>
+        {!isHousing && (
+          <Field id="maturityDate" label={isFree ? '목표일 (선택)' : '만기일'}>
+            {/* min: 시작일 이전 날짜는 달력에서 고를 수 없게 한다 (최종 검사는 Backend) */}
+            <Input
+              id="maturityDate"
+              type="date"
+              required={!isFree}
+              min={startDate}
+              value={maturityDate}
+              onChange={(event) => setMaturityDate(event.target.value)}
+            />
+          </Field>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field id="interestRate" label={isFree ? '연이율 % (선택)' : '연이율 %'}>
-          {/* inputMode="decimal": 모바일에서 소수점이 있는 숫자 키패드.
-              pattern: 정수 + (선택) 소수점 아래 3자리까지. Backend 규칙(0~100, 소수 셋째 자리)과 맞춘다 */}
-          <Input
-            id="interestRate"
-            inputMode="decimal"
-            autoComplete="off"
-            pattern="\d{1,3}(\.\d{1,3})?"
-            placeholder="예: 3.5"
-            required={!isFree}
-            value={interestRate}
-            onChange={(event) => setInterestRate(event.target.value)}
-          />
-        </Field>
-        <Field id="interestMethod" label="이자 방식">
-          <NativeSelect
-            id="interestMethod"
-            className="w-full"
-            value={interestMethod}
-            onChange={(event) => setInterestMethod(event.target.value as InterestMethod)}
-          >
-            <NativeSelectOption value="Simple">단리</NativeSelectOption>
-            <NativeSelectOption value="MonthlyCompound">월복리</NativeSelectOption>
-          </NativeSelect>
-        </Field>
-      </div>
+      {/* 청약: 연이율 대신 청년 주택드림 여부. 금리는 가입기간에 따라 Backend가 정한다 (HousingRates) */}
+      {isHousing ? (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-start gap-2">
+            {/* Checkbox 설명은 SavingEntryFormDialog 참고 */}
+            <Checkbox
+              id="isYouthHousing"
+              checked={isYouthHousing}
+              onCheckedChange={(checked) => setIsYouthHousing(checked === true)}
+            />
+            <Label htmlFor="isYouthHousing" className="font-normal">
+              청년 주택드림 청약통장
+            </Label>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            금리는 가입기간으로 정해집니다: 1년 미만 2.3%, 2년 미만 2.8%, 2년 이상 3.1%. 청년 주택드림은 2년 이상 유지하면
+            4.5%(그 전에 해지하면 일반 금리)이고, 기존 통장에서 옮겨 온 금액(기존 금액)은 일반 금리로 계산합니다.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field id="interestRate" label={isFree ? '연이율 % (선택)' : '연이율 %'}>
+            {/* inputMode="decimal": 모바일에서 소수점이 있는 숫자 키패드.
+                pattern: 정수 + (선택) 소수점 아래 3자리까지. Backend 규칙(0~100, 소수 셋째 자리)과 맞춘다 */}
+            <Input
+              id="interestRate"
+              inputMode="decimal"
+              autoComplete="off"
+              pattern="\d{1,3}(\.\d{1,3})?"
+              placeholder="예: 3.5"
+              required={!isFree}
+              value={interestRate}
+              onChange={(event) => setInterestRate(event.target.value)}
+            />
+          </Field>
+          <Field id="interestMethod" label="이자 방식">
+            <NativeSelect
+              id="interestMethod"
+              className="w-full"
+              value={interestMethod}
+              onChange={(event) => setInterestMethod(event.target.value as InterestMethod)}
+            >
+              <NativeSelectOption value="Simple">단리</NativeSelectOption>
+              <NativeSelectOption value="MonthlyCompound">월복리</NativeSelectOption>
+            </NativeSelect>
+          </Field>
+        </div>
+      )}
 
       <Field
         id="taxType"

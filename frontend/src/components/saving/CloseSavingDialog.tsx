@@ -40,7 +40,10 @@ function CloseSavingDialog({ closeType, onClose, saving, accounts, onSubmit }: C
         {closeType !== null && (
           <>
             <DialogHeader>
-              <DialogTitle>{closeType === 'Maturity' ? '만기 수령' : '중도해지'}</DialogTitle>
+              {/* 청약은 만기가 없어서 "해지" 하나뿐이다 (결정 D33) */}
+              <DialogTitle>
+                {saving.kind === 'Housing' ? '해지' : closeType === 'Maturity' ? '만기 수령' : '중도해지'}
+              </DialogTitle>
               <DialogDescription>
                 현재 금액 <MoneyText amount={saving.balance} />과 받은 이자를 모두 꺼낸 것으로 기록하고, 저금을 완료로
                 바꿉니다.
@@ -77,10 +80,12 @@ function CloseSavingForm({ closeType, saving, accounts, onSubmit, onCancel }: Cl
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
-  // 만기 수령이면 예상 이자(세후)를 참고로 보여준다. 중도해지는 은행마다 중도해지 이율이 달라 예상할 수 없다
+  // 만기 수령이면 예상 이자(세후)를 참고로 보여준다. 중도해지는 은행마다 중도해지 이율이 달라 예상할 수 없다.
+  // 청약은 중도해지 이율이 따로 없고, Backend가 "오늘 해지하면" 기준으로 계산해 두었다 (HousingRates)
   const calc = saving.calculation
+  const showExpected = closeType === 'Maturity' || saving.kind === 'Housing'
   const expectedAfterTax =
-    closeType === 'Maturity' && calc.expectedInterest !== undefined && calc.expectedTax !== undefined
+    showExpected && calc.expectedInterest !== undefined && calc.expectedTax !== undefined
       ? { interest: calc.expectedInterest, tax: calc.expectedTax }
       : null
 
@@ -177,7 +182,13 @@ function CloseSavingForm({ closeType, saving, accounts, onSubmit, onCancel }: Cl
           취소
         </Button>
         <Button type="submit" disabled={isSaving}>
-          {isSaving ? '처리 중...' : closeType === 'Maturity' ? '만기 수령' : '중도해지'}
+          {isSaving
+            ? '처리 중...'
+            : saving.kind === 'Housing'
+              ? '해지'
+              : closeType === 'Maturity'
+                ? '만기 수령'
+                : '중도해지'}
         </Button>
       </DialogFooter>
     </form>

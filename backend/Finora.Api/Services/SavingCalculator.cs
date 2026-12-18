@@ -11,6 +11,7 @@ namespace Finora.Api.Services;
 // - TimeProgress: 기간 진행률(%) — 시작일~만기일(목표일) 중 오늘까지 지난 비율
 // - MonthlyRequired: 월 필요액 — 자유저금이 목표일까지 목표 금액을 채우려면 남은 달마다 넣어야 하는 돈
 // - PlannedToDate / PlanDifference: 오늘까지 계획대로라면 넣었을 원금과, 실제와의 차이 (양수 = 앞섬, 음수 = 뒤처짐)
+// - HousingRate: 청약만 — 오늘 해지하면 새로 넣은 돈에 붙는 금리(%). 이때 Expected… 값은 "만기"가 아니라 "오늘 해지하면" 기준이다 (결정 D33)
 public record SavingCalculation(
     decimal PaidPrincipal,
     decimal? ExpectedPrincipal,
@@ -21,7 +22,8 @@ public record SavingCalculation(
     decimal? TimeProgress,
     decimal? MonthlyRequired,
     decimal? PlannedToDate,
-    decimal? PlanDifference);
+    decimal? PlanDifference,
+    decimal? HousingRate = null);
 
 // 저금 계산 (예상 이자·세금·진행률·월 필요액·계획 대비). DB를 쓰지 않는 순수 계산이라 단위 테스트로 바로 확인한다 (SavingCalculatorTests).
 // static class: 상태(필드)가 없고 입력 → 출력만 하는 함수 모음. new 없이 SavingCalculator.Calculate(...)로 부른다.
@@ -39,6 +41,9 @@ public static class SavingCalculator
     {
         var paid = PaidPrincipal(entries);
         var balance = Balance(entries);
+
+        // 청약은 만기가 없어서 "오늘 해지하면 받을 금액"을 계산한다. 계획 대비·기간 진행률은 없다
+        if (saving.Kind == SavingKind.Housing) return CalculateHousing(saving, entries, paid, balance, today);
 
         // 만기 원금과 그 원금이 들어가는 날짜 목록 (계획). null이면 예상 이자를 계산하지 않는다
         var payments = PlannedPayments(saving, entries);
@@ -68,6 +73,41 @@ public static class SavingCalculator
             PlannedToDate: planned,
             // ?. 대신 삼항 연산자: planned가 null이면 차이도 null
             PlanDifference: planned is null ? null : paid - planned);
+    }
+
+    // 청약: 오늘 해지하면 받을 이자·세금·수령액 (HousingRates 설명 참고).
+    // 기존 금액(Opening)은 다른 청약통장에서 전환해 온 돈으로 보고 일반 청약 금리를, 그 뒤 입금은 청년 주택드림이면 청년 금리를 쓴다
+    private static SavingCalculation CalculateHousing(
+        Saving saving, IReadOnlyList<SavingEntry> entries, decimal paid, decimal balance, DateOnly today)
+    {
+        var generalRate = HousingRates.Rate(saving.StartDate, today, youth: false);
+        var depositRate = HousingRates.Rate(saving.StartDate, today, saving.IsYouthHousing);
+
+        // 입금 건별: 금액 × 연 금리 × 일수 ÷ 365. 일수 = 입금일부터 해지 전날까지 = today − 입금일
+        var interest = Floor(entries
+            .Where(e => e.Type is SavingEntryType.Opening or SavingEntryType.Deposit)
+            .Sum(e =>
+            {
+                var date = e.Type == SavingEntryType.Opening ? saving.StartDate : e.Date;
+                var days = Math.Max(0, today.DayNumber - date.DayNumber);
+                var rate = e.Type == SavingEntryType.Opening ? generalRate : depositRate;
+                return e.Amount * rate / 100m * days / 365m;
+            }));
+        var tax = Floor(interest * saving.TaxRate / 100m);
+
+        return new SavingCalculation(
+            PaidPrincipal: paid,
+            ExpectedPrincipal: paid,
+            ExpectedInterest: interest,
+            ExpectedTax: tax,
+            ExpectedReceive: paid + interest - tax,
+            // 목표 금액(예: 민영주택 청약 예치기준금액)을 적었을 때만 진행률
+            AmountProgress: saving.TargetAmount is { } target && target > 0 ? Percent(balance, target) : null,
+            TimeProgress: null,
+            MonthlyRequired: null,
+            PlannedToDate: null,
+            PlanDifference: null,
+            HousingRate: depositRate);
     }
 
     // 돈 A를 from부터 maturity까지 두었을 때의 세전 이자 (버림 전). 만기 이후에 넣은 돈은 이자 0

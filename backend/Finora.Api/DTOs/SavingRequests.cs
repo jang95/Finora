@@ -38,6 +38,9 @@ public record SaveSavingRequest(
     // 상호금융 저율과세에서만: 총급여 7천만 원 초과(농어민 조합원 아님)면 true. 다른 유형에서는 보내도 false로 저장
     bool? IsHighIncome,
 
+    // 청약에서만: 청년 주택드림 청약통장이면 true (우대금리 계산, 결정 D33). 다른 종류는 false로 저장
+    bool? IsYouthHousing,
+
     SavingPaymentType? PaymentType,
 
     decimal? PlannedAmount,

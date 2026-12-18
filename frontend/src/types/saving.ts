@@ -1,8 +1,8 @@
 // 저금 (결정 D24). Backend 응답 DTO(SavingResponses.cs)와 이름·형태를 맞춘다.
 // enum은 Backend가 문자열로 보낸다 (Program.cs JsonStringEnumConverter) → TypeScript에서는 문자열 union 타입으로 받는다.
 
-// 종류: 자유저금 / 적금 / 예금
-export type SavingKind = 'Free' | 'Installment' | 'Deposit'
+// 종류: 자유저금 / 적금 / 예금 / 청약(주택청약, 결정 D33 — 만기 없음, 출금 없이 해지만, 구간 금리)
+export type SavingKind = 'Free' | 'Installment' | 'Deposit' | 'Housing'
 // 적금 납입 방식: 정액 / 자유적립 / 26주형(매주 증액)
 export type SavingPaymentType = 'Fixed' | 'Flexible' | 'WeeklyIncreasing'
 // 이자 방식: 단리 / 월복리
@@ -25,6 +25,8 @@ export interface SavingCalculation {
   monthlyRequired?: number // 자유저금: 목표일까지 남은 달마다 넣어야 하는 돈
   plannedToDate?: number
   planDifference?: number // 양수 = 계획보다 앞섬, 음수 = 뒤처짐
+  // 청약만: 오늘 해지하면 새로 넣은 돈에 붙는 금리(%). 이때 expected… 값은 "만기"가 아니라 "오늘 해지하면" 기준
+  housingRate?: number
 }
 
 export interface Saving {
@@ -39,6 +41,7 @@ export interface Saving {
   interestMethod: InterestMethod
   taxType: SavingTaxType
   isHighIncome: boolean // 상호금융: 총급여 7천만 원 초과(농어민 조합원 아님)
+  isYouthHousing: boolean // 청약: 청년 주택드림 청약통장
   taxRate: number // 실제 적용 세율(%) — Backend가 taxType·가입일·isHighIncome으로 계산
   paymentType?: SavingPaymentType
   plannedAmount?: number
@@ -74,6 +77,7 @@ export const SAVING_KIND_LABELS: Record<SavingKind, string> = {
   Free: '자유저금',
   Installment: '적금',
   Deposit: '예금',
+  Housing: '청약',
 }
 
 export const PAYMENT_TYPE_LABELS: Record<SavingPaymentType, string> = {
@@ -102,6 +106,7 @@ export interface SavingInput {
   interestMethod?: InterestMethod
   taxType?: SavingTaxType
   isHighIncome?: boolean
+  isYouthHousing?: boolean
   paymentType?: SavingPaymentType
   plannedAmount?: number
   memo?: string

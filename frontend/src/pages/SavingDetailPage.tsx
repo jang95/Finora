@@ -211,6 +211,7 @@ function SavingDetailPage() {
   const { saving, entries, balanceHistory, weeklyPlan } = detailQuery.data
   const isActive = saving.status === 'Active'
   const isFree = saving.kind === 'Free'
+  const isHousing = saving.kind === 'Housing'
   // 기존 금액(Opening) 기록. 저금 수정 폼의 "지금까지 넣은 금액" 칸을 채운다
   // find: 조건에 맞는 첫 번째 요소, 없으면 undefined (C# LINQ의 FirstOrDefault)
   const openingAmount = entries.find((e) => e.type === 'Opening')?.amount
@@ -247,7 +248,14 @@ function SavingDetailPage() {
             달성 처리
           </Button>
         )}
-        {isActive && !isFree && (
+        {/* 청약은 만기가 없어서 "해지" 하나만 (결정 D33) */}
+        {isActive && isHousing && (
+          <Button variant="outline" onClick={() => setCloseType('Cancel')}>
+            <CircleX />
+            해지
+          </Button>
+        )}
+        {isActive && !isFree && !isHousing && (
           <>
             <Button variant="outline" onClick={() => setCloseType('Maturity')}>
               <BadgeCheck />
@@ -468,6 +476,9 @@ function SavingHero({ saving, showPlan }: { saving: Saving; showPlan: boolean })
 function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan: boolean; showDates: boolean }) {
   const calc = saving.calculation
   const isFree = saving.kind === 'Free'
+  // 청약은 만기가 없어서 예상 값이 "오늘 해지하면" 기준이다 (결정 D33). 이름표만 바꾸고 값은 Backend 계산 그대로
+  const isHousing = saving.kind === 'Housing'
+  const expectedPrefix = isHousing ? '해지 시' : '예상'
   const diff = calc.planDifference
 
   return (
@@ -475,7 +486,7 @@ function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan
       {/* 모바일 2열, sm 이상 3열. 예상 수령액 타일만 2칸(col-span-2)을 차지해 눈에 띄게 한다 */}
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
         {showPlan && calc.expectedReceive !== undefined && (
-          <StatTile icon={HandCoins} tone="primary" label="예상 수령액 (세후)" highlight>
+          <StatTile icon={HandCoins} tone="primary" label={`${expectedPrefix} 수령액 (세후)`} highlight>
             <MoneyText amount={calc.expectedReceive} />
           </StatTile>
         )}
@@ -484,7 +495,7 @@ function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan
             <MoneyText amount={calc.paidPrincipal} />
           </StatTile>
         )}
-        {isFree && saving.targetAmount !== undefined && (
+        {(isFree || isHousing) && saving.targetAmount !== undefined && (
           <StatTile icon={Target} tone="yellow" label="목표 금액">
             <MoneyText amount={saving.targetAmount} />
           </StatTile>
@@ -503,23 +514,32 @@ function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan
             </span>
           </StatTile>
         )}
-        {showPlan && calc.expectedPrincipal !== undefined && (
+        {/* 청약은 만기 원금이 따로 없다 (넣은 원금과 같음) */}
+        {showPlan && !isHousing && calc.expectedPrincipal !== undefined && (
           <StatTile icon={PiggyBank} tone="blue" label="만기 예상 원금">
             <MoneyText amount={calc.expectedPrincipal} />
           </StatTile>
         )}
         {showPlan && calc.expectedInterest !== undefined && (
           // 이자는 늘어나는 돈이라 초록 +, 세금은 빠지는 돈이라 빨강 - (부호로도 구분)
-          <StatTile icon={Sparkles} tone="green" label="예상 이자 (세전)">
+          <StatTile icon={Sparkles} tone="green" label={`${expectedPrefix} 이자 (세전)`}>
             <span className="text-income">
               +<MoneyText amount={calc.expectedInterest} />
             </span>
           </StatTile>
         )}
         {showPlan && calc.expectedTax !== undefined && (
-          <StatTile icon={Receipt} tone="pink" label="예상 세금">
+          <StatTile icon={Receipt} tone="pink" label={`${expectedPrefix} 세금`}>
             <span className="text-expense">
               -<MoneyText amount={calc.expectedTax} />
+            </span>
+          </StatTile>
+        )}
+        {isHousing && calc.housingRate !== undefined && (
+          <StatTile icon={Percent} tone="green" label="청약 금리">
+            {calc.housingRate}%
+            <span className="block text-xs font-medium text-muted-foreground">
+              {saving.isYouthHousing ? '청년 주택드림' : '주택청약종합저축'} · {TAX_TYPE_LABELS[saving.taxType]} {saving.taxRate}%
             </span>
           </StatTile>
         )}
@@ -549,7 +569,9 @@ function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan
       )}
       {showPlan && calc.expectedReceive !== undefined && (
         <p className="text-xs text-muted-foreground">
-          예상 금액은 은행마다 계산 방식이 조금씩 달라 실제와 몇 원~몇십 원 다를 수 있습니다.
+          {isHousing
+            ? '청약 이자는 해지할 때 한꺼번에 받습니다. 금리는 가입기간 구간 금리(정부 고시)이고, 금리가 바뀌면 변경일 이후만 새 금리가 붙어 실제와 다를 수 있습니다. 기존 금액은 일반 청약 금리로 계산합니다.'
+            : '예상 금액은 은행마다 계산 방식이 조금씩 달라 실제와 몇 원~몇십 원 다를 수 있습니다.'}
         </p>
       )}
       {saving.memo && (

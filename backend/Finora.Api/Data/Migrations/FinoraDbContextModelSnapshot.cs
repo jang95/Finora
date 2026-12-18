@@ -272,6 +272,9 @@ namespace Finora.Api.Data.Migrations
                     b.Property<bool>("IsHighIncome")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsYouthHousing")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(16)

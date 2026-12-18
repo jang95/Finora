@@ -156,7 +156,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         var status = request.Status!.Value;
         if (status == SavingStatus.Completed && saving.Kind != SavingKind.Free
             && await BalanceAsync(id, exceptEntryId: null, cancellationToken) > 0)
-            return ServiceResult<SavingResponse>.Conflict("적금·예금은 만기 수령 또는 중도해지로 완료하세요.");
+            return ServiceResult<SavingResponse>.Conflict("적금·예금·청약은 만기 수령 또는 해지로 완료하세요.");
 
         saving.Status = status;
         saving.UpdatedAt = DateTime.UtcNow;
@@ -193,7 +193,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         if (type == SavingEntryType.Opening)
             return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), OpeningMessage);
         if (type == SavingEntryType.Withdrawal && saving.Kind != SavingKind.Free)
-            return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), "적금·예금은 출금할 수 없습니다. 만기 수령 또는 중도해지를 사용하세요.");
+            return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), "적금·예금·청약은 출금할 수 없습니다. 만기 수령 또는 해지를 사용하세요.");
         if (ValidateEntry(saving, request) is { } error)
             return ServiceResult<SavingEntryResponse>.Invalid(error.Field, error.Message);
         if (await AccountErrorAsync(type, request.AccountId, currentAccountId: null, cancellationToken) is { } accountError)
@@ -320,7 +320,9 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             return ServiceResult<SavingDetailResponse>.Conflict("진행 중인 저금만 만기 수령·중도해지할 수 있습니다.");
 
         var now = DateTime.UtcNow;
-        var label = request.Type == SavingCloseType.Maturity ? "만기 수령" : "중도해지";
+        // 청약은 만기가 없어서 어떤 방법이든 "해지"로 기록한다 (중도해지 금리 불이익도 없다)
+        var label = saving.Kind == SavingKind.Housing ? "해지"
+            : request.Type == SavingCloseType.Maturity ? "만기 수령" : "중도해지";
         var balance = await BalanceAsync(id, exceptEntryId: null, cancellationToken);
 
         if (interest > 0)
@@ -417,8 +419,9 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             .SumAsync(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount, cancellationToken);
 
         // 금융기관별 현재 금액 (오늘 기준, 기간과 무관). 탐색 속성 e.Saving.BankName → SQL JOIN
+        // 청약은 예금자보호 대상이 아니라(주택도시기금, 정부 관리) 합계에서 뺀다 (결정 D33)
         var banks = await db.SavingEntries
-            .Where(e => e.Saving.BankName != null)
+            .Where(e => e.Saving.BankName != null && e.Saving.Kind != SavingKind.Housing)
             .GroupBy(e => e.Saving.BankName!)
             .Select(g => new { BankName = g.Key, Balance = g.Sum(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount) })
             .ToListAsync(cancellationToken);
@@ -460,7 +463,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             var balance = list.Sum(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount);
             return new SavingResponse(
                 s.Id, s.Name, s.Kind, s.BankName, s.TargetAmount, s.StartDate, s.MaturityDate, s.InterestRate,
-                s.InterestMethod, s.TaxType, s.IsHighIncome, s.TaxRate, s.PaymentType, s.PlannedAmount, s.Status, s.Memo,
+                s.InterestMethod, s.TaxType, s.IsHighIncome, s.IsYouthHousing, s.TaxRate, s.PaymentType, s.PlannedAmount, s.Status, s.Memo,
                 balance, SavingCalculator.Calculate(s, list, today));
         }).ToList();
     }
@@ -530,10 +533,14 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
     {
         saving.Name = request.Name.Trim();
         saving.BankName = Clean(request.BankName);
-        saving.TargetAmount = saving.Kind == SavingKind.Free ? request.TargetAmount : null;
+        var isHousing = saving.Kind == SavingKind.Housing;
+        // 목표 금액: 자유저금, 청약(선택 — 예: 민영주택 청약 예치기준금액)
+        saving.TargetAmount = saving.Kind == SavingKind.Free || isHousing ? request.TargetAmount : null;
         saving.StartDate = request.StartDate!.Value;
-        saving.MaturityDate = request.MaturityDate;
-        saving.InterestRate = request.InterestRate;
+        // 청약은 만기가 없고, 금리는 정부 고시 구간 금리로 계산한다 → 만기일·연이율을 저장하지 않는다 (결정 D33)
+        saving.MaturityDate = isHousing ? null : request.MaturityDate;
+        saving.InterestRate = isHousing ? null : request.InterestRate;
+        saving.IsYouthHousing = isHousing && request.IsYouthHousing == true;
         // ??: 왼쪽이 null이면 오른쪽 값. 비우면 단리, 일반과세
         saving.InterestMethod = request.InterestMethod ?? InterestMethod.Simple;
         saving.TaxType = request.TaxType ?? SavingTaxType.General;
@@ -576,7 +583,8 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             if (request.MaturityDate is { } targetDate && targetDate <= start)
                 return (nameof(request.MaturityDate), "목표일은 시작일보다 뒤여야 합니다.");
         }
-        else
+        // 적금·예금만 만기일·연이율 필수. 청약은 받지 않는다 (보내도 저장하지 않음, Apply)
+        else if (kind != SavingKind.Housing)
         {
             if (request.MaturityDate is null)
                 return (nameof(request.MaturityDate), "만기일을 입력하세요.");
@@ -599,7 +607,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
                     request.PaymentType == SavingPaymentType.Fixed ? "월 납입액을 입력하세요." : "첫 주 금액을 입력하세요.");
         }
 
-        if (kind == SavingKind.Free && request.TargetAmount is { } target && AmountError(target) is { } targetError)
+        if (kind is SavingKind.Free or SavingKind.Housing && request.TargetAmount is { } target && AmountError(target) is { } targetError)
             return (nameof(request.TargetAmount), targetError);
         if (kind != SavingKind.Deposit && request.PlannedAmount is { } planned && AmountError(planned) is { } plannedError)
             return (nameof(request.PlannedAmount), plannedError);

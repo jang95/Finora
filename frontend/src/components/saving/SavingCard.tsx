@@ -99,6 +99,22 @@ function SavingInfoLine({ saving }: SavingCardProps) {
     )
   }
 
+  // 청약: 만기가 없다 → 지금 금리와 오늘 해지하면 받을 금액 (결정 D33)
+  if (saving.kind === 'Housing') {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {saving.isYouthHousing ? '청년 주택드림' : '주택청약'}
+        {calc.housingRate !== undefined && ` · 금리 ${calc.housingRate}%`}
+        {calc.expectedReceive !== undefined && calc.expectedReceive > 0 && (
+          <>
+            {' '}
+            · 오늘 해지 시 <MoneyText amount={calc.expectedReceive} />
+          </>
+        )}
+      </p>
+    )
+  }
+
   return (
     <p className="text-sm text-muted-foreground">
       {saving.maturityDate && `만기 ${formatFullDate(saving.maturityDate)}`}

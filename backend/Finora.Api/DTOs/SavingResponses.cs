@@ -18,6 +18,7 @@ public record SavingResponse(
     InterestMethod InterestMethod,
     SavingTaxType TaxType,
     bool IsHighIncome,
+    bool IsYouthHousing,
     // TaxType·가입일로 계산된 실제 세율(%) (SavingTaxRules)
     decimal TaxRate,
     SavingPaymentType? PaymentType,

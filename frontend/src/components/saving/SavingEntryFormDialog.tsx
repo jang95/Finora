@@ -53,7 +53,10 @@ function SavingEntryFormDialog({ open, onOpenChange, ...formProps }: SavingEntry
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{isEdit ? '기록 수정' : '기록 추가'}</DialogTitle>
-          <DialogDescription>저금에 넣거나 뺀 돈, 받은 이자를 기록하세요.</DialogDescription>
+          {/* 출금은 자유저금만 된다 (적금·예금·청약은 만기 수령·해지로만 꺼낸다) */}
+          <DialogDescription>
+            {formProps.savingKind === 'Free' ? '저금에 넣거나 뺀 돈, 받은 이자를 기록하세요.' : '저금에 넣은 돈, 받은 이자를 기록하세요.'}
+          </DialogDescription>
         </DialogHeader>
         <SavingEntryForm {...formProps} onCancel={() => onOpenChange(false)} />
       </DialogContent>

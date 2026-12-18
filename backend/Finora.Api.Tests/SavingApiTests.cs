@@ -500,6 +500,32 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
     }
 
     [Fact]
+    public async Task Housing_NoMaturityNoWithdrawal_ExcludedFromProtection()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        // 청약 (결정 D33): 만기일·연이율을 보내도 저장하지 않는다. 예금자보호 대상이 아니라 1억 원이 넘어도 안내하지 않는다
+        var saving = await CreateSavingAsync(client, new
+        {
+            name = "테스트 청약", kind = "Housing", bankName = "테스트은행", startDate = "2024-01-10",
+            maturityDate = "2030-01-10", interestRate = 9.9, plannedAmount = 100000, isYouthHousing = true,
+            openingAmount = 150000000,
+        });
+
+        Assert.Equal("Housing", saving.Kind);
+        Assert.Null(saving.MaturityDate);
+        Assert.Null(saving.InterestRate);
+        Assert.Null(saving.Calculation!.PlanDifference);
+
+        // 출금은 막고 해지만
+        var withdrawal = await client.PostAsJsonAsync($"/api/savings/{saving.Id}/entries",
+            new { date = "2026-03-01", type = "Withdrawal", amount = 1000 });
+        Assert.Equal(HttpStatusCode.BadRequest, withdrawal.StatusCode);
+
+        var summary = (await client.GetFromJsonAsync<SummaryDto>("/api/savings/summary?from=2026-03-01&to=2026-03-31"))!;
+        Assert.Empty(summary.ProtectionWarnings);
+    }
+
+    [Fact]
     public async Task Ledger_ShowsNetSavedAndBalanceAfterSaving()
     {
         var client = await _server.RegisterAndLoginAsync();
