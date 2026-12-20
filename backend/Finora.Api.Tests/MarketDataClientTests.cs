@@ -108,6 +108,32 @@ public class MarketDataClientTests
     }
 
     [Fact]
+    public async Task DataGoKr_HugeTotalCount_DoesNotThrow_StopsAtPageLimit()
+    {
+        // int 범위를 넘는 totalCount도 예외 없이 처리하고, 페이지는 상한(20)까지만 부른다
+        var handler = new FakeHttpHandler(_ => FakeHttpHandler.Json(
+            """{"response":{"header":{"resultCode":"00"},"body":{"totalCount":99999999999999,"items":{"item":[{"basDt":"20261218","srtnCd":"900001","itmsNm":"가짜전자","mrktCtg":"KOSPI","clpr":"1"}]}}}}"""));
+
+        var result = await DataGoKr(handler).GetStockPricesAsync(Day, CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal(20, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Clients_UnexpectedHandlerErrors_BecomeKeyFreeFailures()
+    {
+        var handler = new FakeHttpHandler(_ => throw new InvalidOperationException("https://example.invalid/?serviceKey=test-only-key"));
+
+        var stocks = await DataGoKr(handler).GetStockPricesAsync(Day, CancellationToken.None);
+        var rates = await Exim(handler).GetAsync(Day, CancellationToken.None);
+
+        Assert.False(stocks.Success);
+        Assert.False(rates.Success);
+        Assert.DoesNotContain("test-only-key", stocks.Error + rates.Error);
+    }
+
+    [Fact]
     public async Task DataGoKr_EncodesDecodingKeyOnce()
     {
         var handler = new FakeHttpHandler(_ => FakeHttpHandler.Json(DataGoKrJson(0)));

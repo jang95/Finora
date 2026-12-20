@@ -14,9 +14,19 @@ public static class MarketCommand
             return 1;
         }
 
-        using var scope = services.CreateScope();
-        var refresher = scope.ServiceProvider.GetRequiredService<MarketDataRefresher>();
-        var report = await refresher.RefreshAsync(force: true, CancellationToken.None);
+        MarketDataRefresher.Report report;
+        try
+        {
+            using var scope = services.CreateScope();
+            var refresher = scope.ServiceProvider.GetRequiredService<MarketDataRefresher>();
+            report = await refresher.RefreshAsync(force: true, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            // DB 연결 실패 등. 긴 스택 대신 짧은 이유만 보여주고 실패 종료 코드로 끝낸다 (예외 문구에 인증키는 들어가지 않는다)
+            Console.WriteLine($"시세 갱신 실패: {e.GetType().Name} — {e.Message}");
+            return 1;
+        }
 
         Console.WriteLine($"주식: [{report.Stocks.Status}] {report.Stocks.Message}");
         Console.WriteLine($"환율: [{report.ExchangeRates.Status}] {report.ExchangeRates.Message}");

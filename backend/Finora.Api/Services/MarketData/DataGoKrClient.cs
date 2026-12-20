@@ -27,12 +27,13 @@ public partial class DataGoKrClient(HttpClient http, IOptions<MarketDataOptions>
 
     private readonly MarketDataOptions _options = options.Value;
 
-    // today(한국 날짜)부터 하루씩 거슬러 가며 값이 있는 첫 날(가장 최근 영업일)을 찾는다. 줄 1개만 요청해 가볍게 확인한다
-    public async Task<MarketFetchResult<DateOnly>> FindLatestBaseDateAsync(DateOnly today, CancellationToken cancellationToken)
+    // startDate(보통 MarketDataSchedule.ExpectedLatestPriceDate)부터 하루씩 거슬러 가며 값이 있는 첫 날(가장 최근 영업일)을 찾는다.
+    // 줄 1개만 요청해 가볍게 확인한다
+    public async Task<MarketFetchResult<DateOnly>> FindLatestBaseDateAsync(DateOnly startDate, CancellationToken cancellationToken)
     {
         for (var i = 0; i < MaxLookbackDays; i++)
         {
-            var date = today.AddDays(-i);
+            var date = startDate.AddDays(-i);
             var page = await GetPageAsync(StockUrl, date, pageNo: 1, numOfRows: 1, cancellationToken);
             if (!page.Success) return MarketFetchResult<DateOnly>.Fail(page.Error!);
             if (page.Value!.TotalCount > 0) return MarketFetchResult<DateOnly>.Ok(date);
@@ -85,7 +86,13 @@ public partial class DataGoKrClient(HttpClient http, IOptions<MarketDataOptions>
         }
         catch (HttpRequestException e)
         {
+            // 응답이 너무 크면(MaxResponseContentBufferSize, Program.cs) 이것도 HttpRequestException이다
             return MarketFetchResult<Page>.Fail($"공공데이터포털 연결 실패 ({e.HttpRequestError})");
+        }
+        // 키에 이상한 글자가 있어 주소가 깨지는 경우 등. 예외 문구에 주소(키)가 들어갈 수 있으므로 문구를 쓰지 않는다
+        catch (Exception e) when (e is UriFormatException or InvalidOperationException)
+        {
+            return MarketFetchResult<Page>.Fail($"공공데이터포털 요청을 만들 수 없습니다 ({e.GetType().Name}).");
         }
         // HttpClient 타임아웃(30초)은 TaskCanceledException으로 온다. 앱이 멈추는 중(cancellationToken)이면 그대로 던져서 끝낸다
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -109,7 +116,9 @@ public partial class DataGoKrClient(HttpClient http, IOptions<MarketDataOptions>
             if (resultCode != "00") return MarketFetchResult<Page>.Fail($"공공데이터포털 오류 코드 {Truncate(resultCode)}");
 
             if (!response.TryGetProperty("body", out var responseBody)) return MarketFetchResult<Page>.Fail("공공데이터포털 응답에 body가 없습니다.");
-            var totalCount = (int)(MarketJson.Decimal(MarketJson.Text(responseBody, "totalCount")) ?? 0);
+            // (int)로 바로 바꾸면 터무니없이 큰 값에서 OverflowException이 난다 → 0 ~ int.MaxValue로 자른다 (페이지 수는 MaxPages가 막는다)
+            var rawCount = MarketJson.Decimal(MarketJson.Text(responseBody, "totalCount")) ?? 0;
+            var totalCount = rawCount <= 0 ? 0 : rawCount >= int.MaxValue ? int.MaxValue : (int)rawCount;
 
             // 결과가 없으면 items가 빈 문자열("")로 오기도 한다. 한 줄이면 배열 대신 객체 하나로 올 수도 있다
             var items = new List<JsonElement>();
@@ -121,7 +130,7 @@ public partial class DataGoKrClient(HttpClient http, IOptions<MarketDataOptions>
                 if (item.ValueKind == JsonValueKind.Array) items.AddRange(item.EnumerateArray().Select(x => x.Clone()));
                 else if (item.ValueKind == JsonValueKind.Object) items.Add(item.Clone());
             }
-            return MarketFetchResult<Page>.Ok(new Page(Math.Max(totalCount, 0), items));
+            return MarketFetchResult<Page>.Ok(new Page(totalCount, items));
         }
         catch (JsonException)
         {

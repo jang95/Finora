@@ -54,6 +54,11 @@ public class KoreaEximClient(HttpClient http, IOptions<MarketDataOptions> option
         {
             return Fail($"수출입은행 연결 실패 ({e.HttpRequestError})");
         }
+        // 주소가 깨지는 경우 등 (DataGoKrClient와 같은 이유로 예외 문구는 쓰지 않는다)
+        catch (Exception e) when (e is UriFormatException or InvalidOperationException)
+        {
+            return Fail($"수출입은행 요청을 만들 수 없습니다 ({e.GetType().Name}).");
+        }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return Fail("수출입은행 응답 시간 초과");

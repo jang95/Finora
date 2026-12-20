@@ -59,11 +59,18 @@ public class MarketDataRefresherTests(PostgresApiFactory factory) : IClassFixtur
         Code = code, Name = $"가짜종목{code}", Market = "KOSPI", ClosePrice = price, PriceDate = date, UpdatedAt = DateTime.UtcNow,
     };
 
+    // 주식과 ETF는 최신 여부를 따로 보므로, "모두 최신" 상태를 만들려면 ETF도 하나 넣는다
+    private static Security FakeEtf(DateOnly date) => new()
+    {
+        Code = "900101", Name = "가짜 ETF", Market = "ETF", ClosePrice = 9_000m, PriceDate = date, UpdatedAt = DateTime.UtcNow,
+    };
+
     [Fact]
     public async Task NotDue_MakesNoCalls()
     {
         var db = await CleanDbAsync();
         db.Securities.Add(FakeSecurity("900001", 100m, new DateOnly(2026, 12, 14)));
+        db.Securities.Add(FakeEtf(new DateOnly(2026, 12, 14)));
         db.ExchangeRates.Add(new ExchangeRate { Currency = "USD", RateDate = new DateOnly(2026, 12, 15), Rate = 1400m, UpdatedAt = DateTime.UtcNow });
         await db.SaveChangesAsync();
         var handler = FakeApis(new DateOnly(2026, 12, 15), new DateOnly(2026, 12, 15));
@@ -90,6 +97,8 @@ public class MarketDataRefresherTests(PostgresApiFactory factory) : IClassFixtur
         var report = await Refresher(db, handler, Kst(15, 15)).RefreshAsync(force: false, CancellationToken.None);
 
         Assert.Equal(("Updated", "Updated"), (report.Stocks.Status, report.ExchangeRates.Status));
+        // 영업일 찾기는 오늘(15일)이 아니라 지금 나와 있어야 할 최신 기준일(월요일 14일)부터 시작한다
+        Assert.Equal("20261214", FakeHttpHandler.Query(new HttpRequestMessage(HttpMethod.Get, handler.Requests.First(r => r.ToString().StartsWith(DataGoKrClient.StockUrl))), "basDt"));
         var saved = await factory.CreateDb().Securities.AsNoTracking().OrderBy(s => s.Code).ToListAsync();
         Assert.Equal(
             new[] { ("900001", 200m, monday, "KOSPI"), ("900002", 3000m, monday, "KOSPI"), ("900009", 777m, new DateOnly(2026, 12, 11), "KOSPI"), ("900101", 10050m, monday, "ETF") },
@@ -108,6 +117,7 @@ public class MarketDataRefresherTests(PostgresApiFactory factory) : IClassFixtur
     {
         var db = await CleanDbAsync();
         db.Securities.Add(FakeSecurity("900001", 100m, new DateOnly(2026, 12, 14)));
+        db.Securities.Add(FakeEtf(new DateOnly(2026, 12, 14)));
         await db.SaveChangesAsync();
         // 수요일 15시: 화요일 값을 기대하지만 화요일이 휴일이라 월요일 값이 최신
         var handler = FakeApis(new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 16), ("900001", "200"));
@@ -117,7 +127,68 @@ public class MarketDataRefresherTests(PostgresApiFactory factory) : IClassFixtur
         Assert.Equal("UpToDate", result.Status);
         // 줄 1개짜리 확인 요청만 했다 (전체 1,000줄 요청 없음)
         Assert.All(handler.Requests, r => Assert.Contains("numOfRows=1&", r.Query));
-        Assert.Equal(100m, (await factory.CreateDb().Securities.SingleAsync()).ClosePrice);
+        Assert.Equal(100m, (await factory.CreateDb().Securities.SingleAsync(x => x.Code == "900001")).ClosePrice);
+    }
+
+    [Fact]
+    public async Task EtfOnlyStale_DownloadsOnlyEtf()
+    {
+        var db = await CleanDbAsync();
+        var monday = new DateOnly(2026, 12, 14);
+        // 어제 ETF만 실패해서 주식은 월요일 값, ETF는 금요일 값으로 남아 있다
+        db.Securities.Add(FakeSecurity("900001", 100m, monday));
+        db.Securities.Add(FakeEtf(new DateOnly(2026, 12, 11)));
+        await db.SaveChangesAsync();
+        var handler = FakeApis(monday, new DateOnly(2026, 12, 15), ("900001", "200"));
+
+        var result = await Refresher(db, handler, Kst(15, 15)).RefreshStocksAsync(force: false, CancellationToken.None);
+
+        Assert.Equal("Updated", result.Status);
+        // 주식 전체(1,000줄) 요청은 없고 ETF만 받았다
+        Assert.DoesNotContain(handler.Requests, r => r.ToString().StartsWith(DataGoKrClient.StockUrl) && r.Query.Contains("numOfRows=1000"));
+        Assert.Contains(handler.Requests, r => r.ToString().StartsWith(DataGoKrClient.EtfUrl));
+        var saved = await factory.CreateDb().Securities.AsNoTracking().OrderBy(s => s.Code).ToListAsync();
+        Assert.Equal(new[] { ("900001", 100m, monday), ("900101", 10050m, monday) }, saved.Select(s => (s.Code, s.ClosePrice, s.PriceDate)));
+    }
+
+    [Fact]
+    public async Task RatesHoliday_DoesNotResaveSameDate()
+    {
+        var db = await CleanDbAsync();
+        var monday = new DateOnly(2026, 12, 14);
+        var savedAt = new DateTime(2026, 12, 14, 3, 0, 0, DateTimeKind.Utc);
+        db.ExchangeRates.Add(new ExchangeRate { Currency = "USD", RateDate = monday, Rate = 1400m, UpdatedAt = savedAt });
+        await db.SaveChangesAsync();
+        // 화요일 15시: 화요일 환율을 기대하지만 휴일이라 받아 보면 월요일 값
+        var handler = FakeApis(default, monday);
+
+        var result = await Refresher(db, handler, Kst(15, 15)).RefreshExchangeRatesAsync(force: false, CancellationToken.None);
+
+        Assert.Equal("UpToDate", result.Status);
+        var rate = await factory.CreateDb().ExchangeRates.SingleAsync();
+        Assert.Equal((1400m, savedAt), (rate.Rate, rate.UpdatedAt));
+    }
+
+    [Fact]
+    public async Task ConcurrentRefresh_SkipsWhileAnotherHoldsLock()
+    {
+        var db = await CleanDbAsync();
+        var handler = FakeApis(new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 15), ("900001", "200"));
+
+        // 다른 갱신(예: 명령어)이 잠금을 잡고 있는 상태를 다른 DB 연결로 흉내 낸다
+        await using var other = factory.CreateDb();
+        await other.Database.OpenConnectionAsync();
+        Assert.True((await other.Database.SqlQuery<bool>($"SELECT pg_try_advisory_lock(370001) AS \"Value\"").ToListAsync()).Single());
+
+        var report = await Refresher(db, handler, Kst(15, 15)).RefreshAsync(force: true, CancellationToken.None);
+
+        Assert.Equal((MarketDataRefresher.BusyMessage, MarketDataRefresher.BusyMessage), (report.Stocks.Message, report.ExchangeRates.Message));
+        Assert.Empty(handler.Requests);
+
+        // 잠금이 풀리면 다시 갱신된다
+        await other.Database.SqlQuery<bool>($"SELECT pg_advisory_unlock(370001) AS \"Value\"").ToListAsync();
+        var after = await Refresher(factory.CreateDb(), handler, Kst(15, 15)).RefreshAsync(force: true, CancellationToken.None);
+        Assert.Equal(("Updated", "Updated"), (after.Stocks.Status, after.ExchangeRates.Status));
     }
 
     [Fact]
