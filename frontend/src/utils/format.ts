@@ -125,3 +125,19 @@ const exchangeRateFormatter = new Intl.NumberFormat('ko-KR', { maximumFractionDi
 export function formatExchangeRate(rate: number): string {
   return `${exchangeRateFormatter.format(rate)}원`
 }
+
+const dateTimeFormatter = new Intl.DateTimeFormat('ko-KR', {
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
+// 서버 시각(UTC, ISO 문자열) → 이 기기 시간대의 "2026년 12월 20일 오후 02:30".
+// 날짜만 있는 'YYYY-MM-DD'와 달리 시각까지 있는 값은 new Date()로 바로 읽어도 된다 (끝의 Z = UTC라는 표시).
+// Z나 +09:00 같은 시간대 표시가 없으면 브라우저가 로컬 시각으로 읽어 9시간 어긋나므로 Z를 붙인다
+export function formatDateTime(iso: string): string {
+  const hasZone = /(Z|[+-]\d{2}:\d{2})$/.test(iso)
+  return dateTimeFormatter.format(new Date(hasZone ? iso : `${iso}Z`))
+}

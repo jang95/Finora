@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownLeft, ArrowUpRight } from 'lucide-react'
 import AccountCard from '@/components/settings/AccountCard'
+import AiSettingsCard from '@/components/settings/AiSettingsCard'
 import CategorySection from '@/components/settings/CategorySection'
 import PasswordChangeCard from '@/components/settings/PasswordChangeCard'
 import ServerStatusCard from '@/components/settings/ServerStatusCard'
@@ -83,6 +84,9 @@ function SettingsPage() {
           <CategorySection title="수입 카테고리" icon={ArrowDownLeft} tone="income" {...sectionProps('Income')} />
         </div>
       )}
+
+      {/* AI 월간 분석 사용 동의 (결정 D38). 분석 결과는 통계 화면에서 본다 */}
+      <AiSettingsCard />
 
       <div className="grid items-start gap-6 md:grid-cols-2">
         <PasswordChangeCard />
