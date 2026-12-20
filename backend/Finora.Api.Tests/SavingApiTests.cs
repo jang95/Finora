@@ -500,6 +500,25 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
     }
 
     [Fact]
+    public async Task Save_RejectsFutureStartAndMutualTaxForHousing()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+
+        // 가입일은 오늘까지만 (먼 미래 날짜로 확인해서 테스트 날짜에 영향받지 않게)
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync("/api/savings",
+            new { name = "미래 저금", kind = "Free", startDate = "2099-01-01" }), "StartDate");
+
+        // 수정으로 가입일을 미래로 바꾸는 것도 막는다
+        var saving = await CreateSavingAsync(client, new { name = "비상금", kind = "Free", startDate = "2026-01-01" });
+        await AssertFieldErrorAsync(await client.PutAsJsonAsync($"/api/savings/{saving.Id}",
+            new { name = "비상금", kind = "Free", startDate = "2099-01-01" }), "StartDate");
+
+        // 청약은 상호금융 저율과세를 고를 수 없다
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync("/api/savings",
+            new { name = "테스트 청약", kind = "Housing", startDate = "2026-01-01", taxType = "MutualLowRate" }), "TaxType");
+    }
+
+    [Fact]
     public async Task Housing_NoMaturityNoWithdrawal_ExcludedFromProtection()
     {
         var client = await _server.RegisterAndLoginAsync();

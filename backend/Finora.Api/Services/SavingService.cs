@@ -63,7 +63,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
 
     public async Task<ServiceResult<SavingResponse>> CreateAsync(SaveSavingRequest request, CancellationToken cancellationToken)
     {
-        if (ValidateSaving(request) is { } error)
+        if (ValidateSaving(request, KoreaTime.Today(time), previousStart: null) is { } error)
             return ServiceResult<SavingResponse>.Invalid(error.Field, error.Message);
 
         var now = DateTime.UtcNow;
@@ -109,7 +109,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         // 종류가 바뀌면 이미 들어간 기록이 규칙에 맞지 않을 수 있다 (예: 자유저금의 출금 기록 → 적금)
         if (request.Kind != saving.Kind)
             return ServiceResult<SavingResponse>.Invalid(nameof(request.Kind), "저금 종류는 바꿀 수 없습니다.");
-        if (ValidateSaving(request) is { } error)
+        if (ValidateSaving(request, KoreaTime.Today(time), previousStart: saving.StartDate) is { } error)
             return ServiceResult<SavingResponse>.Invalid(error.Field, error.Message);
 
         var now = DateTime.UtcNow;
@@ -573,13 +573,21 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
     // 저금 입력값 확인 (종류별 필수 칸 등). 문제가 없으면 null.
     // 반환 타입 (string Field, string Message)?: 이름 붙은 튜플 + "?" → "오류 한 건 또는 없음".
     // 호출하는 쪽은 `if (ValidateSaving(request) is { } error)`로 "null이 아니면 error라는 이름으로 받기"를 한다 (속성 패턴)
-    private static (string Field, string Message)? ValidateSaving(SaveSavingRequest request)
+    // previousStart: 수정할 때 원래 가입일. 이미 미래 가입일로 저장된 저금은 가입일을 그대로 두면 다른 칸을 고칠 수 있게 한다
+    private static (string Field, string Message)? ValidateSaving(SaveSavingRequest request, DateOnly today, DateOnly? previousStart)
     {
         if (request.Name.Trim() == "")
             return (nameof(request.Name), "저금 이름을 입력하세요.");
 
         var kind = request.Kind!.Value;
         var start = request.StartDate!.Value;
+
+        // 가입일(시작일)은 오늘까지만. 아직 가입하지 않은 저금은 등록하지 않는다 (기록 날짜도 가입일 이후만 받는다)
+        if (start > today && start != previousStart)
+            return (nameof(request.StartDate), "가입일은 오늘보다 뒤일 수 없습니다.");
+        // 청약(주택도시기금)은 상호금융 예탁금이 아니라 저율과세 대상이 아니다
+        if (kind == SavingKind.Housing && request.TaxType == SavingTaxType.MutualLowRate)
+            return (nameof(request.TaxType), "청약은 상호금융 저율과세를 고를 수 없습니다.");
 
         if (kind == SavingKind.Free)
         {
