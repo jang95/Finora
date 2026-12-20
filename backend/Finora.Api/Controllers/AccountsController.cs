@@ -1,6 +1,7 @@
 using Finora.Api.DTOs;
 using Finora.Api.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace Finora.Api.Controllers;
 
@@ -13,9 +14,22 @@ public class AccountsController(AccountService accounts) : ControllerBase
     [HttpGet]
     public Task<List<AccountResponse>> GetAll(CancellationToken cancellationToken) => accounts.GetAllAsync(cancellationToken);
 
-    // GET /api/accounts/summary — 총자산 (계좌 합계 + 저금 합계)
+    // GET /api/accounts/summary — 오늘 기준 총자산 (계좌 합계 + 저금 합계 + 주식 평가금액)
     [HttpGet("summary")]
     public Task<AssetSummaryResponse> GetSummary(CancellationToken cancellationToken) => accounts.GetSummaryAsync(cancellationToken);
+
+    // GET /api/accounts/history?from=2026-01-01&to=2026-12-31 — 달마다 말일 기준 계좌·저금·주식 합계 (자산 변화 그래프, 결정 D36)
+    // 최대 24개월. 오늘 이후 달은 빠진다. 날짜가 없거나 형식이 틀리면 400 (StatisticsController 설명 참고)
+    [HttpGet("history")]
+    public async Task<ActionResult<List<AssetHistoryResponse>>> GetHistory(
+        [FromQuery, BindRequired] DateOnly from,
+        [FromQuery, BindRequired] DateOnly to,
+        CancellationToken cancellationToken)
+    {
+        var result = await accounts.GetHistoryAsync(from, to, cancellationToken);
+        if (result.Errors is not null) return this.ValidationErrors(result.Errors);
+        return result.Value!;
+    }
 
     // POST /api/accounts — 등록. 201 + 만든 계좌
     [HttpPost]

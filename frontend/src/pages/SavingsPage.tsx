@@ -8,6 +8,7 @@ import SavingFormDialog from '@/components/saving/SavingFormDialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { accountsQueryKey } from '@/services/assetService'
 import { addSaving, getSavings, getSavingsSummary, savingsQueryKey, savingsSummaryQueryKey } from '@/services/savingService'
 import type { SavingInput, SavingStatus } from '@/types/saving'
 import { getToday } from '@/utils/yearMonth'
@@ -46,6 +47,8 @@ function SavingsPage() {
     setIsFormOpen(false)
     setTab('Active') // 새 저금은 항상 진행 중
     await queryClient.invalidateQueries({ queryKey: savingsQueryKey })
+    // 시작 금액이 있으면 총자산(대시보드 카드)과 자산 변화 그래프도 바뀐다 → ['accounts'] 아래도 다시 불러오게 한다 (결정 D36)
+    await queryClient.invalidateQueries({ queryKey: accountsQueryKey })
   }
 
   const loadError = savingsQuery.error ?? summaryQuery.error

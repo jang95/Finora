@@ -71,6 +71,26 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
             holdings.Count - priced.Count);
     }
 
+    // 날짜마다 "그날 보유한 주식의 매입금액(원화)" 합계 (자산 변화 그래프, 결정 D36).
+    // 과거 시세는 저장하지 않으므로 평가금액 대신 매입금액(이동평균 매입가 × 보유수량)을 쓴다.
+    // 외화 종목은 거래 시점 환율로 바꾼 원화 매입금액이다 (ToResponse의 외화 계산과 같은 StockCalculator.ToKrw → Calculate)
+    // 종목·거래를 한 번씩만 읽고, 날짜마다 "그날까지의 거래"만 골라 C#에서 다시 계산한다 (날짜 수만큼 DB를 부르지 않는다)
+    public async Task<List<decimal>> GetCostBasisHistoryAsync(IReadOnlyList<DateOnly> dates, CancellationToken cancellationToken)
+    {
+        if (dates.Count == 0) return [];
+        var lastDate = dates.Max();
+        var stocks = await db.Stocks.AsNoTracking().ToListAsync(cancellationToken);
+        var trades = (await db.StockTrades.AsNoTracking().Where(t => t.Date <= lastDate).ToListAsync(cancellationToken))
+            .ToLookup(t => t.StockId);
+
+        return dates.Select(date => stocks.Sum(stock =>
+        {
+            var until = trades[stock.Id].Where(t => t.Date <= date);
+            // 매입금액에는 현재가·비율이 쓰이지 않아서 null과 아무 비율이나 넘긴다. 원화 종목은 ToKrw를 거쳐도 값이 그대로다
+            return StockCalculator.Calculate(StockCalculator.ToKrw(until), null, new StockCostRates(stock.FeeRate, stock.SellTaxRate)).CostBasis;
+        })).ToList();
+    }
+
     public async Task<ServiceResult<StockResponse>> CreateAsync(SaveStockRequest request, CancellationToken cancellationToken)
     {
         if (await ValidateAsync(request, existing: null, cancellationToken) is { } error)

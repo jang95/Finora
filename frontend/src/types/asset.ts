@@ -33,3 +33,14 @@ export interface AssetSummary {
   stockTotal: number // 보유 주식 평가금액 (현재가가 없는 종목은 매입금액, 결정 D31)
   totalAssets: number // 계좌 합계 + 저금 합계 + 주식
 }
+
+// 자산 변화 그래프의 한 달 (GET /api/accounts/history, 결정 D36). Backend AssetHistoryResponse와 같은 모양
+// 자산 화면 합계(AssetSummary)와 다른 점: 주식은 평가금액이 아니라 매입금액이다 (과거 시세가 없어서)
+export interface AssetHistoryMonth {
+  month: string // 'YYYY-MM'
+  date: string // 기준일 'YYYY-MM-DD' (그달 말일. 조회 끝 날짜나 오늘이 더 이르면 그날)
+  accountTotal: number
+  savingTotal: number
+  stockTotal: number // 그날 보유한 주식의 매입금액 (원화)
+  totalAssets: number
+}

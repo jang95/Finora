@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react'
 import AssetAllocationWidget from '@/components/statistics/AssetAllocationWidget'
+import AssetHistoryWidget from '@/components/statistics/AssetHistoryWidget'
 import CategoryDonutWidget from '@/components/statistics/CategoryDonutWidget'
 import CategoryExpenseWidget from '@/components/statistics/CategoryExpenseWidget'
 import CategoryMonthlyWidget from '@/components/statistics/CategoryMonthlyWidget'
@@ -46,6 +47,8 @@ export const WIDGETS: Record<WidgetId, WidgetDefinition> = {
   topExpenses: { name: '큰 지출 TOP 5', defaultSize: 'half', component: TopExpensesWidget },
   savingRate: { name: '저축률 추이', defaultSize: 'half', component: SavingRateWidget },
   totalAssets: { name: '총자산 추이', defaultSize: 'half', component: TotalAssetsWidget },
+  // 계좌 기준 총자산의 달별 변화 (결정 D36). 기본 배치에서 ⑪ 옆. 저장된 배치에는 맨 뒤에 붙는다(mergeLayout)
+  assetHistory: { name: '자산 변화 (계좌 기준)', defaultSize: 'half', component: AssetHistoryWidget },
   // 투자 (결정 D31). 기간과 상관없는 "지금" 값이라 기간 선택을 쓰지 않는다
   assetAllocation: { name: '자산 배분', defaultSize: 'half', component: AssetAllocationWidget },
   investmentPerformance: { name: '투자 성과', defaultSize: 'half', component: InvestmentPerformanceWidget },

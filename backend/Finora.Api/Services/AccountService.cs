@@ -1,3 +1,4 @@
+using System.Globalization;
 using Finora.Api.Auth;
 using Finora.Api.Data;
 using Finora.Api.Data.Entities;
@@ -14,9 +15,12 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
 {
     private const string DuplicateNameMessage = "같은 이름의 계좌가 이미 있습니다.";
 
+    // 자산 변화 그래프는 달마다 쿼리를 보내므로 기간을 2년으로 제한한다 (결정 D36)
+    private const int MaxHistoryMonths = 24;
+
     // 목록: 사용 중인 계좌 먼저, 그 안에서는 등록한 순서
     public Task<List<AccountResponse>> GetAllAsync(CancellationToken cancellationToken) =>
-        ToResponses(db.Accounts.OrderByDescending(a => a.IsActive).ThenBy(a => a.Id)).ToListAsync(cancellationToken);
+        ToResponses(db.Accounts.OrderByDescending(a => a.IsActive).ThenBy(a => a.Id), KoreaTime.Today(time)).ToListAsync(cancellationToken);
 
     // 총자산 = 계좌 합계 + 저금 합계 + 주식 평가금액 (결정 D30, D31). 화면에서 더하지 않고 여기서 decimal로 계산한다 (결정 D4)
     public async Task<AssetSummaryResponse> GetSummaryAsync(CancellationToken cancellationToken)
@@ -25,16 +29,55 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
         // (ToResponses 뒤에 SumAsync를 붙이면 EF Core가 SQL로 바꾸지 못해 실행 오류가 난다)
         var accountTotal = (await GetAllAsync(cancellationToken)).Sum(a => a.Balance);
 
-        // SavingService.GetSummaryAsync의 totalBalance와 같은 식 (출금만 빼고 나머지 기록은 더한다)
-        var today = KoreaTime.Today(time);
-        var savingTotal = await db.SavingEntries
-            .Where(e => e.Date <= today)
-            .SumAsync(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount, cancellationToken);
+        var savingTotal = await SavingTotalAsync(KoreaTime.Today(time), cancellationToken);
 
         // 주식은 투자 화면 합계와 같은 계산을 그대로 쓴다 → 두 화면의 숫자가 어긋나지 않는다
         var stockTotal = (await stocks.GetSummaryAsync(cancellationToken)).MarketValue;
 
         return new AssetSummaryResponse(accountTotal, savingTotal, stockTotal, accountTotal + savingTotal + stockTotal);
+    }
+
+    // 자산 변화 그래프용: 달마다 그달 말일 기준 계좌·저금·주식 합계 (결정 D36, 통계 위젯 ⑭)
+    // 값은 GetSummaryAsync와 같은 식을 "오늘" 대신 그 날짜로 계산한다 (ToResponses·SavingTotalAsync에 날짜를 넘긴다).
+    // 단, 주식은 과거 시세가 없으므로 모든 달을 "그날 보유분의 매입금액"으로 센다 → 이번 달 값은 자산 화면(평가금액)과 다를 수 있다
+    // 쿼리 수: 달마다 계좌 1번 + 저금 1번 (계좌 수와 상관없이 SQL 하나), 주식은 전체 거래를 한 번 읽어 C#에서 계산한다.
+    // 최대 24개월이라 많아야 50번 정도다. 계좌마다·달마다 따로 부르지 않는다 (N+1을 피한다)
+    public async Task<ServiceResult<List<AssetHistoryResponse>>> GetHistoryAsync(DateOnly from, DateOnly to, CancellationToken cancellationToken)
+    {
+        // 날짜 범위 검사는 통계 API와 같은 규칙을 그대로 쓴다
+        if (StatisticsService.ValidatePeriod<List<AssetHistoryResponse>>(from, to) is { } error) return error;
+        var monthCount = (to.Year * 12 + to.Month) - (from.Year * 12 + from.Month) + 1;
+        if (monthCount > MaxHistoryMonths)
+            return ServiceResult<List<AssetHistoryResponse>>.Invalid("to", $"최대 {MaxHistoryMonths}개월까지 조회할 수 있습니다.");
+
+        // 기준 날짜 목록: 그달 말일, 단 to나 오늘이 더 이르면 그날. 오늘 이후 달은 아직 없으니 넣지 않는다
+        var today = KoreaTime.Today(time);
+        var dates = new List<DateOnly>();
+        var firstMonth = new DateOnly(from.Year, from.Month, 1);
+        for (var i = 0; i < monthCount; i++)
+        {
+            var monthStart = firstMonth.AddMonths(i);
+            if (monthStart > today) break;
+            var monthEnd = monthStart.AddMonths(1).AddDays(-1);
+            // new[] { ... }.Min(): 셋 중 가장 이른 날짜 (DateOnly도 크기 비교가 된다)
+            dates.Add(new[] { monthEnd, to, today }.Min());
+        }
+
+        var stockTotals = await stocks.GetCostBasisHistoryAsync(dates, cancellationToken);
+        var result = new List<AssetHistoryResponse>(dates.Count);
+        for (var i = 0; i < dates.Count; i++)
+        {
+            var date = dates[i];
+            // 그 날짜에 아직 시작하지 않은 계좌(기준일이 뒤)는 0으로 본다 → 목록에서 빼면 된다. 사용 안 함 계좌는 포함 (summary와 같다)
+            var accountTotal = (await ToResponses(db.Accounts.Where(a => a.OpeningDate <= date), date).ToListAsync(cancellationToken))
+                .Sum(a => a.Balance);
+            var savingTotal = await SavingTotalAsync(date, cancellationToken);
+            var stockTotal = stockTotals[i];
+            result.Add(new AssetHistoryResponse(
+                // "yyyy-MM": 2026-03 처럼 연-월 문자열 (MM은 두 자리 월). InvariantCulture: 서버 언어 설정과 상관없이 같은 모양
+                date.ToString("yyyy-MM", CultureInfo.InvariantCulture), date, accountTotal, savingTotal, stockTotal, accountTotal + savingTotal + stockTotal));
+        }
+        return ServiceResult<List<AssetHistoryResponse>>.Ok(result);
     }
 
     public async Task<ServiceResult<AccountResponse>> CreateAsync(SaveAccountRequest request, CancellationToken cancellationToken)
@@ -109,33 +152,35 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
         return null;
     }
 
-    // 계좌 → 응답. 잔액 = 기준 금액 + 기준일부터 오늘까지 이 계좌에 연결된 거래(수입은 더하고 지출·보낸 이체는 빼고 받은 이체는 더한다) (결정 D30, D34)
+    // 계좌 → 응답. 잔액 = 기준 금액 + 기준일부터 asOf(보통 오늘)까지 이 계좌에 연결된 거래(수입은 더하고 지출·보낸 이체는 빼고 받은 이체는 더한다) (결정 D30, D34)
     //   + 이 계좌에 연결한 저금 출금은 더하고 입금은 뺀다 (결정 D35)
     //   + 증권 계좌라면 그 계좌 종목의 매수·매도·배당 (예수금, 결정 D31. 식은 StockCalculator.NetAmount와 같다)
     // - 기준일보다 앞선 거래: 이미 기준 금액에 들어 있다고 본다 (주식 거래도 같다. 보유수량 계산에는 그대로 들어간다)
-    // - 내일 이후로 적은 거래: 아직 일어나지 않았으므로 그날이 되면 반영된다
+    // - asOf 이후 거래(오늘 기준이면 내일 이후로 적은 거래): 아직 일어나지 않았으므로 그날이 되면 반영된다
     // Select 안의 db.Transactions...Sum은 계좌마다 쿼리를 따로 보내지 않고 SQL 하나의 서브쿼리(안쪽 SELECT)가 된다. 거래가 없으면 0
-    private IQueryable<AccountResponse> ToResponses(IQueryable<Account> accounts)
+    // asOf: 어느 날짜 기준 잔액인지. 목록·총자산은 오늘, 자산 변화 그래프(GetHistoryAsync)는 각 달의 말일을 넘긴다 (결정 D36).
+    //   잔액 식을 이 한 곳에만 두고 날짜만 바꿔 쓰므로, 자산 화면과 그래프의 계산 규칙이 어긋나지 않는다
+    //   (C# 변수 asOf는 SQL 안에서 매개변수(@asOf)로 들어간다)
+    private IQueryable<AccountResponse> ToResponses(IQueryable<Account> accounts, DateOnly asOf)
     {
-        var today = KoreaTime.Today(time);
         return accounts.Select(a => new AccountResponse(
             a.Id, a.Name, a.Type, a.OpeningBalance, a.OpeningDate, a.IsActive,
             a.OpeningBalance + db.Transactions
-                .Where(t => t.AccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= today)
+                .Where(t => t.AccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= asOf)
                 .Sum(t => t.Type == TransactionType.Income ? t.Amount : -t.Amount)
             // 이체(결정 D34): 위 식에서 보내는 계좌(AccountId)는 지출처럼 빠지고, 받는 계좌(ToAccountId)는 여기서 더해진다.
             // 기준일은 계좌마다 따로 본다: 받는 계좌의 기준일 전 이체는 받는 쪽 잔액에 반영하지 않는다
             + db.Transactions
-                .Where(t => t.Type == TransactionType.Transfer && t.ToAccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= today)
+                .Where(t => t.Type == TransactionType.Transfer && t.ToAccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= asOf)
                 .Sum(t => t.Amount)
             // 저금 입금·출금(결정 D35): 입금은 이 계좌에서 저금으로 옮긴 돈(−), 출금은 저금에서 이 계좌로 받은 돈(+).
             // 총자산에서는 계좌에서 빠진 만큼 저금이 늘어 두 번 세지 않는다. 기준일 ~ 오늘 범위는 거래와 같다
             + db.SavingEntries
-                .Where(e => e.AccountId == a.Id && e.Date >= a.OpeningDate && e.Date <= today)
+                .Where(e => e.AccountId == a.Id && e.Date >= a.OpeningDate && e.Date <= asOf)
                 .Sum(e => e.Type == SavingEntryType.Withdrawal ? e.Amount : -e.Amount)
             + db.StockTrades
                 // 탐색 속성 t.Stock → SQL JOIN으로 종목의 계좌를 본다
-                .Where(t => t.Stock.AccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= today)
+                .Where(t => t.Stock.AccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= asOf)
                 // 매수 −(수량 × 단가 + 수수료) / 매도 +(수량 × 단가 − 수수료 − 세금) / 배당 +(배당금 − 세금 − 수수료)
                 // 외화 종목은 항목마다 원화로 바꾼다: 거래금액 round(round(수량 × 단가) × 환율), 수수료·세금·배당금 각각 round(× 환율)
                 // (StockCalculator.ToKrwTrade와 같은 식). 원화 종목은 환율이 null → 1이라 값이 그대로다
@@ -150,7 +195,14 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
     }
 
     private Task<AccountResponse> GetResponseAsync(int id, CancellationToken cancellationToken) =>
-        ToResponses(db.Accounts.Where(a => a.Id == id)).SingleAsync(cancellationToken);
+        ToResponses(db.Accounts.Where(a => a.Id == id), KoreaTime.Today(time)).SingleAsync(cancellationToken);
+
+    // asOf까지의 저금 합계. SavingService.GetSummaryAsync의 totalBalance와 같은 식 (출금만 빼고 나머지 기록은 더한다)
+    // 총자산(오늘)과 자산 변화 그래프(각 달 말일)가 같이 쓴다
+    private Task<decimal> SavingTotalAsync(DateOnly asOf, CancellationToken cancellationToken) =>
+        db.SavingEntries
+            .Where(e => e.Date <= asOf)
+            .SumAsync(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount, cancellationToken);
 
     // 두 창에서 동시에 같은 이름을 저장하면 고유 인덱스가 막는다 → false (CategoryService.TrySaveAsync 설명 참고)
     private async Task<bool> TrySaveAsync(CancellationToken cancellationToken)

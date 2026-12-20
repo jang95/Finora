@@ -156,6 +156,13 @@ function CloseSavingForm({ closeType, saving, accounts, onSubmit, onCancel }: Cl
           <p id="closeAccountHelp" className="text-xs break-keep text-muted-foreground">
             고르면 꺼낸 돈(현재 금액 + 이자)이 이 계좌 잔액에 더해집니다.
           </p>
+          {/* 이자를 가계부 수입으로도 적고 입금 계좌도 고르면, 이자는 이미 계좌로 들어온 돈이다.
+              사용자가 같은 이자를 "계좌에 연결한 수입"으로 또 적으면 계좌 잔액에 두 번 더해지므로 미리 알린다 */}
+          {recordAsIncome && interest !== '' && accountId !== '' && (
+            <p className="text-xs break-keep text-muted-foreground">
+              입금 계좌에는 이자까지 포함한 금액이 들어갑니다. 같은 이자를 계좌에 연결한 수입으로 따로 또 적지 마세요.
+            </p>
+          )}
         </div>
       )}
 

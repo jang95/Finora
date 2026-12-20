@@ -500,6 +500,28 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
         Assert.Equal(10m, (await clientA.GetFromJsonAsync<JsonElement>($"/api/stocks/{stockA}")).GetProperty("stock").GetProperty("quantity").GetDecimal());
     }
 
+    [Fact]
+    public async Task AssetHistory_CountsOnlyOwnAccountsSavingsAndStocks()
+    {
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        var accountResponse = await clientA.PostAsJsonAsync("/api/accounts", new { name = "증권 계좌", type = "Brokerage", openingBalance = 500000, openingDate = "2026-01-01" });
+        var accountA = (await accountResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var stockA = (await (await clientA.PostAsJsonAsync("/api/stocks", new { accountId = accountA, name = "가짜전자" }))
+            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        (await clientA.PostAsJsonAsync($"/api/stocks/{stockA}/trades", new { type = "Buy", date = "2026-02-02", quantity = 10, price = 1000 })).EnsureSuccessStatusCode();
+        var savingA = await CreateFreeSavingAsync(clientA);
+        (await clientA.PostAsJsonAsync($"/api/savings/{savingA}/entries", new { date = "2026-02-03", type = "Deposit", amount = 70000 })).EnsureSuccessStatusCode();
+
+        // B의 자산 변화에는 A의 계좌·저금·주식이 하나도 섞이지 않는다 (Global Query Filter)
+        var historyB = await clientB.GetFromJsonAsync<JsonElement>("/api/accounts/history?from=2026-01-01&to=2026-03-31");
+        Assert.Equal(3, historyB.GetArrayLength());
+        Assert.All(historyB.EnumerateArray(), m => Assert.Equal(0m, m.GetProperty("totalAssets").GetDecimal()));
+
+        var historyA = await clientA.GetFromJsonAsync<JsonElement>("/api/accounts/history?from=2026-01-01&to=2026-03-31");
+        Assert.True(historyA[2].GetProperty("totalAssets").GetDecimal() > 500000m);
+    }
+
     // ---- 테스트 도우미 ----
 
     // 자유저금 하나를 만들고 Id를 돌려준다 (가짜 데이터)

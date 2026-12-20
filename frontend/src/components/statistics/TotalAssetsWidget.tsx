@@ -16,7 +16,8 @@ const chartConfig = {
   totalAssets: { label: '총자산', color: 'var(--chart-1)' },
 } satisfies ChartConfig
 
-// 위젯 ⑪ 총자산 추이 (가계부 기준): 달마다 그달 말까지의 누적 수입 − 지출 (결정 D17). 계좌 기준 총자산은 Phase 8.
+// 위젯 ⑪ 총자산 추이 (가계부 기준): 달마다 그달 말까지의 누적 수입 − 지출 (결정 D17).
+// 계좌 기준(계좌 잔액 + 저금 + 주식)의 달별 변화는 ⑭ AssetHistoryWidget (결정 D36).
 // 범위는 ② 월별 수입·지출과 같다 (같은 API, 같은 캐시).
 function TotalAssetsWidget({ period }: WidgetProps) {
   const range = getMonthlyChartRange(period)
