@@ -205,7 +205,11 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
             aria-pressed={kind === option}
             // 수정할 때는 종류를 바꿀 수 없다 (이미 있는 기록이 다른 종류 규칙에 맞지 않을 수 있어서, Backend도 거절)
             disabled={isEdit && kind !== option}
-            onClick={() => setKind(option)}
+            onClick={() => {
+              setKind(option)
+              // 청약은 상호금융 저율과세 대상이 아니다 → 골라 둔 값이 있으면 일반과세로 되돌린다 (Backend도 거절)
+              if (option === 'Housing' && taxType === 'MutualLowRate') setTaxType('General')
+            }}
           >
             {SAVING_KIND_LABELS[option]}
           </Button>
@@ -294,6 +298,8 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
             id="startDate"
             type="date"
             required
+            // 가입일은 오늘까지만 고를 수 있다 (Backend도 거절). 예전에 미래 날짜로 저장된 저금은 그 날짜를 그대로 둘 수 있게 제한하지 않는다
+            max={saving !== undefined && saving.startDate > getToday() ? undefined : getToday()}
             value={startDate}
             onChange={(event) => setStartDate(event.target.value)}
           />
@@ -377,7 +383,8 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
           value={taxType}
           onChange={(event) => setTaxType(event.target.value as SavingTaxType)}
         >
-          {TAX_TYPE_OPTIONS.map((option) => (
+          {/* filter: 조건에 맞는 것만 남긴 새 배열 (C# LINQ의 Where). 청약에서는 상호금융 저율과세를 뺀다 */}
+          {TAX_TYPE_OPTIONS.filter((option) => !(isHousing && option.value === 'MutualLowRate')).map((option) => (
             <NativeSelectOption key={option.value} value={option.value}>
               {option.label}
             </NativeSelectOption>

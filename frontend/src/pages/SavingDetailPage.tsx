@@ -334,11 +334,13 @@ function SavingDetailPage() {
             <CardTitle className="text-lg">기록</CardTitle>
             <CardDescription>{entries.length}건</CardDescription>
             <CardAction>
-              {/* 진행 중인 저금에만 기록할 수 있다 (Backend도 막는다) */}
-              <Button onClick={openAddForm} disabled={!isActive}>
-                <Plus />
-                기록 추가
-              </Button>
+              {/* 진행 중인 저금에만 기록할 수 있다 (Backend도 409로 막는다). 완료·보관된 저금에서는 버튼을 숨긴다 */}
+              {isActive && (
+                <Button onClick={openAddForm}>
+                  <Plus />
+                  기록 추가
+                </Button>
+              )}
             </CardAction>
           </CardHeader>
           {entries.length === 0 ? (
