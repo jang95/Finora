@@ -53,14 +53,13 @@ public class AddStockDividendIncomeMigrationTests : IAsyncLifetime
 
     private static async Task<string> AddUserAsync(FinoraDbContext db, params string[] incomeNames)
     {
-        var user = new FinoraUser { UserName = $"user-{Guid.NewGuid():N}@example.com" };
-        db.Users.Add(user);
+        var userId = await db.InsertUserWithOriginalColumnsAsync();
         var now = DateTime.UtcNow;
         db.Categories.AddRange(incomeNames.Select((name, index) => new Category
         {
-            UserId = user.Id, Name = name, Type = CategoryType.Income, SortOrder = index, CreatedAt = now, UpdatedAt = now,
+            UserId = userId, Name = name, Type = CategoryType.Income, SortOrder = index, CreatedAt = now, UpdatedAt = now,
         }));
         await db.SaveChangesAsync();
-        return user.Id;
+        return userId;
     }
 }

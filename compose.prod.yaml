@@ -30,6 +30,8 @@ x-api-environment: &api-environment
   # 시세 API 인증키 (결정 D37). .env의 값을 넘긴다. ${이름:-}: .env에 없으면 빈 값 → 앱이 자동 갱신만 건너뛴다
   MarketData__DataGoKrServiceKey: ${MARKETDATA_DATAGOKR_SERVICE_KEY:-}
   MarketData__KoreaEximAuthKey: ${MARKETDATA_KOREAEXIM_AUTH_KEY:-}
+  # AI 분석 Claude API 키 (결정 D38). 없으면 빈 값 → AI 분석만 꺼진다
+  Ai__AnthropicApiKey: ${AI_ANTHROPIC_API_KEY:-}
 
 services:
   db:

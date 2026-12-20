@@ -9,6 +9,7 @@ using Finora.Api.Data;
 using Finora.Api.Data.Entities;
 using Finora.Api.Middleware;
 using Finora.Api.Services;
+using Finora.Api.Services.Ai;
 using Finora.Api.Services.MarketData;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
@@ -58,6 +59,14 @@ builder.Services.AddScoped<SavingService>();
 builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<StockService>();
 builder.Services.AddScoped<DashboardLayoutService>();
+// AI 월간 분석 (결정 D38) ----------------------------------------------------------------
+// 키는 Options(Ai:AnthropicApiKey)에서만 읽는다. 없으면 AI 분석만 꺼진다 (AiOptions 설명 참고)
+builder.Services.Configure<AiOptions>(builder.Configuration.GetSection(AiOptions.SectionName));
+// SDK 클라이언트는 앱 전체에서 하나 (AnthropicAiAnalysisClient 설명 참고). interface로 등록해서 테스트가 가짜로 바꿔 끼운다
+builder.Services.AddSingleton<IAiAnalysisClient, AnthropicAiAnalysisClient>();
+builder.Services.AddSingleton<AiGenerationGate>();
+builder.Services.AddScoped<AiInputBuilder>();
+builder.Services.AddScoped<AiReportService>();
 // "지금 시각"을 알려주는 시계. 실제 서버는 진짜 시계, 테스트는 고정된 시각으로 바꿔 끼운다. (KoreaTime 참고)
 // AddSingleton: 앱 전체에서 하나만 만들어 같이 쓴다 (AddScoped는 요청마다 새로 만든다)
 builder.Services.AddSingleton(TimeProvider.System);

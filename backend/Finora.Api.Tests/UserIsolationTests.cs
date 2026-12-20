@@ -547,6 +547,38 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
         Assert.True(historyA[2].GetProperty("totalAssets").GetDecimal() > 500000m);
     }
 
+    // AI 월간 분석 (결정 D38): 남의 분석은 볼 수 없고, 내가 만들거나 동의를 끄면 내 것만 바뀐다.
+    // 주소에 UserId가 없고 연·월만 있으므로, 같은 달을 두 사용자가 각각 갖는다
+    [Fact]
+    public async Task AiReports_EachUserSeesAndChangesOnlyOwn()
+    {
+        var fake = new FakeAiAnalysisClient();
+        var server = factory.WithWebHostBuilder(b => b.UseSetting("Auth:LoginPermitPerMinute", "1000").WithAiFake(fake));
+        var clientA = await server.RegisterAndLoginAsync();
+        var clientB = await server.RegisterAndLoginAsync();
+        foreach (var client in new[] { clientA, clientB })
+            (await client.PutAsJsonAsync("/api/ai/consent", new { enabled = true })).EnsureSuccessStatusCode();
+
+        fake.Respond = () => FakeAiAnalysisClient.Completion(FakeAiAnalysisClient.ValidJson("A의 분석"));
+        Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/api/ai/reports/2026/11", null)).StatusCode);
+
+        // B는 A가 만든 같은 달 분석을 볼 수 없다
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.GetAsync("/api/ai/reports/2026/11")).StatusCode);
+
+        // B가 같은 달을 만들어도 A의 것을 덮어쓰지 않는다
+        fake.Respond = () => FakeAiAnalysisClient.Completion(FakeAiAnalysisClient.ValidJson("B의 분석"));
+        Assert.Equal(HttpStatusCode.OK, (await clientB.PostAsync("/api/ai/reports/2026/11", null)).StatusCode);
+        var reportA = await clientA.GetFromJsonAsync<JsonElement>("/api/ai/reports/2026/11");
+        Assert.Equal("A의 분석", reportA.GetProperty("report").GetProperty("summary").GetString());
+
+        // B가 동의를 끄면 B의 분석만 지워진다
+        (await clientB.PutAsJsonAsync("/api/ai/consent", new { enabled = false })).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.GetAsync("/api/ai/reports/2026/11")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/api/ai/reports/2026/11")).StatusCode);
+        var statusA = await clientA.GetFromJsonAsync<JsonElement>("/api/ai/status");
+        Assert.True(statusA.GetProperty("consented").GetBoolean());
+    }
+
     // ---- 테스트 도우미 ----
 
     // 자유저금 하나를 만들고 Id를 돌려준다 (가짜 데이터)

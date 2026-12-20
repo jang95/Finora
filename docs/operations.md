@@ -55,6 +55,36 @@ dotnet run --project Finora.Api -- market refresh   # 지금 바로 받아서 �
 
 자동 갱신: 서버 시작 1분 뒤 + 1시간마다 확인하고, 주식은 평일 14시 이후·환율은 평일 11시 30분 이후 새 값이 있어야 할 때만 외부를 부른다. 실패해도 1시간 뒤 다시 시도한다.
 
+## AI 분석 API 키 (Phase 12, 결정 D38)
+
+통계 화면의 "AI 월간 분석"이 쓰는 Claude API 키 하나. **키 값은 이 문서·코드·커밋·채팅·사진 어디에도 남기지 않는다.**
+키가 없어도 앱은 그대로 동작한다 (AI 분석 버튼만 보이지 않는다). 키가 있어도 각 사용자가 설정에서 동의해야 그 사람의 집계값을 보낸다.
+
+### 발급
+
+1. Claude Console(platform.claude.com) 로그인 → 결제 수단(크레딧) 등록 → **API Keys**에서 새 키 생성. 키는 만들 때 한 번만 보이므로 바로 아래 위치에 넣는다.
+2. 비용 확인: 요청 1회 ≈ 입력 2~3천 + 출력 1~2천 토큰 (Opus 5.5 기준 0.05달러 미만). 사용자당 하루 10회로 제한한다. Console에서 월 사용 한도(Spend limit)를 낮게 걸어 두면 안전하다.
+
+### 개발 PC에 설정 (User Secrets, `backend/`에서)
+
+```bash
+dotnet user-secrets set "Ai:AnthropicApiKey" "<Claude API 키>" --project Finora.Api
+```
+
+설정 후 Backend를 다시 시작한다. 확인: 로그인 후 `GET /api/ai/status`의 `configured`가 `true`.
+
+### 운영 노트북에 설정
+
+1. 저장소 루트의 `.env`에 `AI_ANTHROPIC_API_KEY=…` 한 줄을 채운다 (이름은 `.env.example`에 있다).
+2. `compose.prod.yaml`이 이 값을 환경 변수 `Ai__AnthropicApiKey`로 api 컨테이너에 넘긴다.
+3. 다시 띄운다: `docker compose -f compose.prod.yaml up -d`
+
+| 할 일 | 명령어 |
+|---|---|
+| AI 호출 실패·거절 로그 보기 | `docker compose -f compose.prod.yaml logs api \| grep -E "Claude API\|AI 분석"` |
+
+로그에는 실패 종류·거절 분류·토큰 수만 남고, 보낸 데이터·AI 답 내용·키는 남지 않는다.
+
 ## 백업
 
 - `scripts/backup.sh`: DB를 `~/finora-backups`에 저장(14일치 보관)하고, `RCLONE_REMOTE`가 있으면 클라우드에 **암호화해서** 복사한다(30일치 보관).

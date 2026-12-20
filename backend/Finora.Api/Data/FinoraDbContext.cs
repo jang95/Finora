@@ -23,6 +23,7 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
     public DbSet<Stock> Stocks => Set<Stock>();
     public DbSet<StockTrade> StockTrades => Set<StockTrade>();
     public DbSet<DashboardLayout> DashboardLayouts => Set<DashboardLayout>();
+    public DbSet<AiMonthlyReport> AiMonthlyReports => Set<AiMonthlyReport>();
     // 공용 시세 테이블 (결정 D37). 사용자 소유가 아니라 Global Query Filter가 없다
     public DbSet<Security> Securities => Set<Security>();
     public DbSet<ExchangeRate> ExchangeRates => Set<ExchangeRate>();
@@ -285,6 +286,21 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
             e.Property(x => x.LayoutJson).HasColumnType("jsonb");
             // 사용자·화면당 배치는 하나만
             e.HasIndex(x => new { x.UserId, x.Page }).IsUnique();
+            e.HasOne<FinoraUser>()
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            e.HasQueryFilter(x => x.UserId == CurrentUserId);
+        });
+
+        // AI 월간 분석 (결정 D38)
+        modelBuilder.Entity<AiMonthlyReport>(e =>
+        {
+            e.Property(x => x.ResultJson).HasColumnType("jsonb");
+            e.Property(x => x.Model).HasMaxLength(64);
+            // 사용자·연·월당 하나만 ("다시 분석"은 덮어쓴다)
+            e.HasIndex(x => new { x.UserId, x.Year, x.Month }).IsUnique();
             e.HasOne<FinoraUser>()
                 .WithMany()
                 .HasForeignKey(x => x.UserId)

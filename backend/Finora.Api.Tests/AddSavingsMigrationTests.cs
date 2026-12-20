@@ -61,12 +61,11 @@ public class AddSavingsMigrationTests : IAsyncLifetime
     // 사용자 한 명과 수입 대분류들을 넣고 사용자 Id를 돌려준다. params: 개수를 정하지 않고 여러 값을 받는다 (TS의 ...rest와 비슷)
     private static async Task<string> AddUserAsync(FinoraDbContext db, params string[] incomeNames)
     {
-        var user = new FinoraUser { UserName = $"user-{Guid.NewGuid():N}@example.com" };
-        db.Users.Add(user);
+        var userId = await db.InsertUserWithOriginalColumnsAsync();
         var now = DateTime.UtcNow;
         db.Categories.AddRange(incomeNames.Select((name, index) => new Category
         {
-            UserId = user.Id,
+            UserId = userId,
             Name = name,
             Type = CategoryType.Income,
             SortOrder = index,
@@ -74,6 +73,6 @@ public class AddSavingsMigrationTests : IAsyncLifetime
             UpdatedAt = now,
         }));
         await db.SaveChangesAsync();
-        return user.Id;
+        return userId;
     }
 }

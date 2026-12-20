@@ -17,5 +17,6 @@ public class FinoraApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("ConnectionStrings:Finora", UnreachableDb);
         // 테스트에서는 실제 시세 API를 절대 부르지 않는다 (결정 D37): 자동 갱신을 끄고, User Secrets에 키가 있어도 빈 값으로 덮는다
         builder.DisableMarketData();
+        builder.DisableAi();
     }
 }
