@@ -224,8 +224,9 @@ function SavingDetailPage() {
   const showPlan = isActive
   const calc = saving.calculation
   // 안내는 참고 정보라서 합계를 못 불러와도 화면을 막지 않고 안내만 빠진다
+  // 청약은 예금자보호 대상이 아니라 같은 금융기관이어도 안내하지 않는다 (Backend 합계에서도 빠져 있다)
   const protectionWarnings =
-    saving.balance > 0 ? (summaryQuery.data?.protectionWarnings.filter((w) => w.bankName === bankName) ?? []) : []
+    saving.balance > 0 && !isHousing ? (summaryQuery.data?.protectionWarnings.filter((w) => w.bankName === bankName) ?? []) : []
   // 기간 경과 막대는 진행 중이고, 기간 진행률과 끝나는 날짜가 모두 있을 때만
   const showTimeline = showPlan && calc.timeProgress !== undefined && saving.maturityDate !== undefined
 

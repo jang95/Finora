@@ -87,8 +87,13 @@ function SavingEntryForm({ savingKind, entry, accounts, onSubmit, onDelete, onCa
   const [error, setError] = useState('')
 
   const isEdit = entry !== null
-  // 종류 버튼: 자유저금만 출금이 있다
-  const typeOptions: EntryType[] = savingKind === 'Free' ? ['Deposit', 'Withdrawal', 'Interest'] : ['Deposit', 'Interest']
+  // 종류 버튼: 자유저금만 출금이 있다. 청약은 이자를 해지할 때 한꺼번에 받아서 입금만 (결정 D33)
+  const typeOptions: EntryType[] =
+    savingKind === 'Free'
+      ? ['Deposit', 'Withdrawal', 'Interest']
+      : savingKind === 'Housing'
+        ? ['Deposit']
+        : ['Deposit', 'Interest']
 
   // 계좌는 입금·출금에만 연결한다. 이자는 저금 안에 쌓이는 돈이라 계좌와 무관하다 (결정 D35)
   const canLinkAccount = type !== 'Interest'

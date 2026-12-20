@@ -194,6 +194,9 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), OpeningMessage);
         if (type == SavingEntryType.Withdrawal && saving.Kind != SavingKind.Free)
             return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), "적금·예금·청약은 출금할 수 없습니다. 만기 수령 또는 해지를 사용하세요.");
+        // 청약 이자는 해지할 때 한꺼번에 받는다. 중간에 이자 기록을 넣으면 "해지 시" 계산과 겹쳐 이자가 두 번 잡힌다 (결정 D33)
+        if (type == SavingEntryType.Interest && saving.Kind == SavingKind.Housing)
+            return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), "청약 이자는 해지할 때 기록합니다.");
         if (ValidateEntry(saving, request) is { } error)
             return ServiceResult<SavingEntryResponse>.Invalid(error.Field, error.Message);
         if (await AccountErrorAsync(type, request.AccountId, currentAccountId: null, cancellationToken) is { } accountError)
@@ -292,9 +295,9 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         return ServiceResult<bool>.Ok(true);
     }
 
-    // 만기 수령·중도해지 (적금·예금). 한 번에 처리한다:
+    // 만기 수령·중도해지 (적금·예금), 해지 (청약). 한 번에 처리한다:
     //   ① 받은 이자가 있으면 이자 기록 (+ 가계부 수입)
-    //   ② 남은 금액 전부를 출금 기록 (메모 "만기 수령" / "중도해지"). 계좌를 골랐으면 이 출금에만 연결한다 (결정 D35)
+    //   ② 남은 금액 전부를 출금 기록 (메모 "만기 수령" / "중도해지" / 청약은 "해지"). 계좌를 골랐으면 이 출금에만 연결한다 (결정 D35)
     //   ③ 상태를 완료로
     // 모두 SaveChanges 한 번이라 중간에 실패하면 아무것도 저장되지 않는다.
     public async Task<ServiceResult<SavingDetailResponse>> CloseAsync(int id, CloseSavingRequest request, CancellationToken cancellationToken)
@@ -317,7 +320,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         if (saving.Kind == SavingKind.Free)
             return ServiceResult<SavingDetailResponse>.Conflict("자유저금은 출금한 뒤 상태를 완료로 바꾸세요.");
         if (saving.Status != SavingStatus.Active)
-            return ServiceResult<SavingDetailResponse>.Conflict("진행 중인 저금만 만기 수령·중도해지할 수 있습니다.");
+            return ServiceResult<SavingDetailResponse>.Conflict("진행 중인 저금만 만기 수령·해지할 수 있습니다.");
 
         var now = DateTime.UtcNow;
         // 청약은 만기가 없어서 어떤 방법이든 "해지"로 기록한다 (중도해지 금리 불이익도 없다)

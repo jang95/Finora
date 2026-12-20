@@ -177,6 +177,41 @@ public class SavingAccountApiTests(PostgresApiFactory factory) : IClassFixture<P
         Assert.Equal("Active", detail.GetProperty("saving").GetProperty("status").GetString());
     }
 
+    [Fact]
+    public async Task Housing_DepositFromAccount_CloseReturnsMoneyToAccount()
+    {
+        // 청약(결정 D33) + 계좌(결정 D35): 통장에서 입금 → 해지하면 남은 돈 + 이자가 통장으로 돌아온다
+        var client = await _server.RegisterAndLoginAsync();
+        var bank = await CreateAccountAsync(client, "통장", 100000);
+        var created = await client.PostAsJsonAsync("/api/savings", new { name = "테스트 청약", kind = "Housing", startDate = "2026-02-01" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var saving = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+
+        Assert.Equal(HttpStatusCode.Created,
+            (await client.PostAsJsonAsync($"/api/savings/{saving}/entries", Entry("Deposit", 50000, bank))).StatusCode);
+        Assert.Equal(50000m, await BalanceAsync(client, bank));
+
+        // 청약은 출금도, 중간 이자 기록도 없다 (이자는 해지할 때)
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync($"/api/savings/{saving}/entries", Entry("Withdrawal", 10000, bank)), "type");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync($"/api/savings/{saving}/entries", Entry("Interest", 100, null)), "type");
+
+        // 해지: 출금 50,000(메모 "해지")이 통장으로, 이자 1,000은 저금 안의 이자 기록 → 통장 50,000 + 51,000
+        var response = await client.PostAsJsonAsync($"/api/savings/{saving}/close",
+            new { type = "Cancel", date = "2026-06-01", interest = 1000, recordInterestAsIncome = false, accountId = bank });
+        response.EnsureSuccessStatusCode();
+        Assert.Equal(101000m, await BalanceAsync(client, bank));
+
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var savingJson = body.GetProperty("saving");
+        Assert.Equal("Completed", savingJson.GetProperty("status").GetString());
+        // 해지한 청약은 "오늘 해지하면" 예상 값을 보여주지 않는다 (null이면 응답에서 빠진다)
+        Assert.False(savingJson.GetProperty("calculation").TryGetProperty("expectedReceive", out var receive)
+            && receive.ValueKind != JsonValueKind.Null);
+        Assert.Contains(body.GetProperty("entries").EnumerateArray(), e =>
+            e.GetProperty("type").GetString() == "Withdrawal" && e.GetProperty("memo").GetString() == "해지"
+            && e.GetProperty("accountId").GetInt32() == bank);
+    }
+
     // ---- 테스트 도우미 ----
 
     // 원금(기존 금액)이 들어 있는 예금 (가짜 데이터)

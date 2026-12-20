@@ -65,7 +65,7 @@ export async function deleteSaving(id: number): Promise<void> {
   await apiRequest<void>(`/api/savings/${id}`, { method: 'DELETE' })
 }
 
-// 상태 변경 (진행 중 / 완료 / 보관). 적금·예금은 남은 돈이 있으면 완료로 바꿀 수 없다 (만기 수령·중도해지로) → 409
+// 상태 변경 (진행 중 / 완료 / 보관). 적금·예금·청약은 남은 돈이 있으면 완료로 바꿀 수 없다 (만기 수령·해지로) → 409
 export async function updateSavingStatus(id: number, status: SavingStatus): Promise<Saving> {
   return apiRequest<Saving>(`/api/savings/${id}/status`, { method: 'PUT', body: { status } })
 }
