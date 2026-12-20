@@ -105,6 +105,19 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
   const [priceSource, setPriceSource] = useState<PriceSource>(stock?.priceSource ?? 'Manual')
   // 검색으로 고른 종목. 고른 직후에는 서버에 종목코드로 다시 묻기 전에도 종가를 바로 보여줄 수 있게 들고 있는다
   const [picked, setPicked] = useState<Security | null>(null)
+  // 자동 시세 연결이 저절로 끊겨(종목코드·통화를 바꿔서) 값 칸을 비웠는지. true면 현재가 아래에 "직접 입력하세요"를 보여준다
+  const [autoDropped, setAutoDropped] = useState(false)
+
+  // 자동 → 직접 입력으로 "사용자가 값을 고치지 않았는데" 바뀔 때 부른다 (종목코드를 다른 종목으로 바꿈, 통화를 바꿈).
+  // 칸에 남아 있던 값은 지난번 자동 값(공용 시세)일 수 있다. 그대로 두면 그 값이 "내가 직접 입력한 값"으로 몰래 저장된다
+  // → 비우고 "직접 입력하세요"라고 알려준다. 원화 현재가와 외화 환율 칸을 모두 비운다
+  function dropAuto() {
+    setPriceSource('Manual')
+    setCurrentPrice('')
+    setCurrentRate('')
+    setAutoDropped(true)
+  }
+
   // 원화 ↔ 외화로 바꾸면 수수료·세금률도 그 시장의 기본값으로 바꿔 준다 (국내 0.015%/0.2%, 해외 0.25%/0%).
   // 그대로 두면 미국 주식에 국내 증권거래세 0.2%가 남는 식의 실수가 생긴다. 외화끼리(USD → JPY) 바꿀 때는 그대로 둔다
   function changeCurrency(next: string) {
@@ -113,6 +126,8 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
       setSellTaxRate(next === 'KRW' ? '0.2' : '0')
       // 원화 ↔ 외화를 오가면 "자동으로 받는 값"이 현재가 ↔ 환율로 바뀐다.
       // 외화는 환율을 자동으로 시작하고(공용 환율이 없으면 직접 입력한 값을 쓴다), 원화는 검색으로 다시 고를 때까지 직접 입력
+      // 자동이던 값(원화 현재가 또는 외화 환율)은 직접 입력 칸이 되므로 비운다 (dropAuto 설명 참고)
+      if (priceSource === 'Auto') dropAuto()
       setPriceSource(next === 'KRW' ? 'Manual' : 'Auto')
     }
     setCurrency(next)
@@ -123,8 +138,9 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
 
   const isEdit = stock !== null
   const isForeign = currency !== 'KRW'
-  // 거래가 생긴 외화 종목은 통화를 원화로 바꿀 수 없어서, 국내 종목 검색(고르면 KRW로 바뀜)을 숨긴다
-  const canSearch = !(isEdit && hasTrades && isForeign)
+  // 종목 검색은 새로 등록할 때만 보여준다. 수정 중에 고르면 이름·코드·통화가 통째로 다른 종목으로 바뀌어 실수하기 쉽다
+  // (수정에서도 이름·종목코드 칸은 직접 고칠 수 있다)
+  const canSearch = !isEdit
 
   // 자동으로 받을 수 있는 값 (원화: 전일 종가, 외화: 지금 환율). 없으면 undefined → 자동 시세를 켤 수 없다
   const lookedUpQuote = useAutoQuote(currency, symbol)
@@ -147,15 +163,25 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
     setSymbol(security.code)
     changeCurrency('KRW')
     setPriceSource('Auto')
+    setAutoDropped(false)
+  }
+
+  // 자동 시세 쓰기 버튼
+  function switchToAuto() {
+    setPriceSource('Auto')
+    setAutoDropped(false)
   }
 
   // 자동 값을 직접 고치면 그 순간부터 직접 입력. 입력칸에 보이던 자동 값에서 이어서 고친 글자가 그대로 직접 입력값이 된다
+  // (사용자가 직접 고친 것이라 의도한 값이다. 저절로 바뀌는 경우는 dropAuto 참고)
   function editPrice(value: string) {
     setCurrentPrice(value)
+    setAutoDropped(false)
     if (!isForeign) setPriceSource('Manual')
   }
   function editRate(value: string) {
     setCurrentRate(value)
+    setAutoDropped(false)
     setPriceSource('Manual')
   }
 
@@ -252,10 +278,13 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
           placeholder="예: 000000"
           value={symbol}
           onChange={(event) => {
-            setSymbol(event.target.value)
-            // 원화 종목의 자동 시세는 종목코드로 연결된다. 코드를 고치면 연결이 끊기므로 직접 입력으로 바꾼다
-            // (고친 코드가 공용 목록에 있으면 현재가 아래 "자동 시세 쓰기"로 다시 켤 수 있다)
-            if (!isForeign) setPriceSource('Manual')
+            const next = event.target.value
+            setSymbol(next)
+            // 원화 종목의 자동 시세는 종목코드로 연결된다. 다른 종목 코드로 고치면 연결이 끊기므로 직접 입력으로 바꾼다
+            // (고친 코드가 공용 목록에 있으면 현재가 아래 "자동 시세 쓰기"로 다시 켤 수 있다).
+            // 앞뒤 공백·대소문자만 다르면 같은 종목이라 그대로 둔다 (useAutoQuote도 trim + 대문자로 찾는다)
+            const changed = next.trim().toUpperCase() !== symbol.trim().toUpperCase()
+            if (!isForeign && isAuto && changed) dropAuto()
           }}
         />
       </Field>
@@ -284,6 +313,8 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
 
       <Field id="stockPrice" label={isForeign ? `현재가 (${currency}, 선택)` : '현재가 (선택)'}>
         <DecimalInput id="stockPrice" ref={priceRef} maxDecimals={6} value={priceText} onChange={editPrice} />
+        {/* 자동 시세 연결이 끊겨 칸을 비웠을 때 (dropAuto 설명 참고). 자동 값을 직접 값으로 잘못 저장하지 않게 다시 적도록 알려준다 */}
+        {autoDropped && <Hint className="font-medium text-foreground">직접 입력하세요. 종목코드나 통화가 바뀌어 자동 시세 값을 비웠습니다.</Hint>}
         {isForeign ? (
           <Hint>해외 종목의 현재가는 직접 입력합니다. 비워 두면 평가금액 대신 매입금액으로 보여줍니다.</Hint>
         ) : (
@@ -292,7 +323,7 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
             quote={autoQuote}
             autoText={(quote) => `전일 종가 · ${formatMonthDay(quote.date)} 기준 (출처: 금융위원회)`}
             offerText={(quote) => `${formatMonthDay(quote.date)} 종가 ${formatPrice(quote.value, 'KRW')}`}
-            onUseAuto={() => setPriceSource('Auto')}
+            onUseAuto={switchToAuto}
             fallback="비워 두면 평가금액 대신 매입금액으로 보여줍니다."
           />
         )}
@@ -306,7 +337,7 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
             quote={autoQuote}
             autoText={(quote) => `매매기준율 · ${formatMonthDay(quote.date)} 기준 (출처: 한국수출입은행)`}
             offerText={(quote) => `${formatMonthDay(quote.date)} ${formatExchangeRate(quote.value)}`}
-            onUseAuto={() => setPriceSource('Auto')}
+            onUseAuto={switchToAuto}
             fallback="현재가를 원화로 바꿀 때 씁니다. 현재가와 환율이 모두 있어야 평가손익을 계산합니다."
           />
           {currency === 'JPY' && <Hint>엔화는 1엔 기준입니다 (100엔당 920원이면 9.2).</Hint>}

@@ -59,7 +59,12 @@ function SecuritySearch({ onSelect }: SecuritySearchProps) {
   const results = canSearch ? (searchQuery.data ?? []) : []
   // 아직 입력 중(debounce 대기)이거나 서버 응답을 기다리는 중
   const isWaiting = trimmed !== debouncedQuery || searchQuery.isFetching
+  // 지금 보이는 목록이 "이전 검색어의 결과"인지. isPlaceholderData: keepPreviousData로 빌려 온 이전 결과를 보여주는 중.
+  // 이때는 목록을 흐리게 하고 고르지 못하게 한다 ("삼성"을 지우고 "카카오"를 빨리 친 뒤 Enter → 삼성전자가 골라지는 실수 방지)
+  const isStale = isWaiting || searchQuery.isPlaceholderData
   const showList = isOpen && trimmed.length >= MIN_QUERY_LENGTH
+  // 결과 목록(listbox)이 실제로 화면에 있을 때만 aria-controls로 가리킨다 (없는 id를 가리키면 화면낭독기가 헷갈린다)
+  const hasListbox = showList && !searchQuery.isError && results.length > 0
 
   function select(security: Security) {
     onSelect(security)
@@ -75,18 +80,21 @@ function SecuritySearch({ onSelect }: SecuritySearchProps) {
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    // isComposing: 한글을 조합하는 중("카카ㅇ")에 누른 Enter는 글자 확정용이다. 이때는 고르기·저장으로 처리하지 않는다
+    if (event.key === 'Enter' && event.nativeEvent.isComposing) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       // preventDefault: 입력칸 커서가 맨 앞·뒤로 튀는 기본 동작을 막는다
       event.preventDefault()
       setIsOpen(true)
-      if (results.length === 0) return
+      // 새 결과가 오기 전(isStale)에는 이전 결과 줄로 옮겨 가지 않는다
+      if (results.length === 0 || isStale) return
       // 끝에서 한 번 더 누르면 반대쪽 끝으로 돈다 (% 나머지 연산)
       const step = event.key === 'ArrowDown' ? 1 : -1
       const start = activeIndex === -1 && step === -1 ? 0 : activeIndex
       moveTo((start + step + results.length) % results.length)
     } else if (event.key === 'Enter') {
       // 목록이 열려 있으면 Enter는 "이 종목 고르기". 폼 제출(저장)로 넘어가지 않게 막는다
-      if (showList && activeIndex >= 0 && activeIndex < results.length) {
+      if (showList && !isStale && activeIndex >= 0 && activeIndex < results.length) {
         event.preventDefault()
         select(results[activeIndex])
       } else if (showList) {
@@ -100,7 +108,8 @@ function SecuritySearch({ onSelect }: SecuritySearchProps) {
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    // relative: 아래 결과 목록(absolute)이 이 상자를 기준으로 자리를 잡는다
+    <div className="relative">
       <div className="relative">
         <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
@@ -109,8 +118,8 @@ function SecuritySearch({ onSelect }: SecuritySearchProps) {
           // aria-autocomplete="list": 입력하면 고를 목록을 보여준다는 뜻
           aria-autocomplete="list"
           aria-expanded={showList}
-          aria-controls={listId}
-          aria-activedescendant={showList && activeIndex >= 0 ? optionId(activeIndex) : undefined}
+          aria-controls={hasListbox ? listId : undefined}
+          aria-activedescendant={hasListbox && !isStale && activeIndex >= 0 ? optionId(activeIndex) : undefined}
           autoComplete="off"
           // enterKeyHint: 휴대폰 키보드의 Enter 자리에 "검색"을 보여준다
           enterKeyHint="search"
@@ -131,12 +140,14 @@ function SecuritySearch({ onSelect }: SecuritySearchProps) {
 
       {/* aria-live="polite": 내용이 바뀌면 화면낭독기가 하던 말을 마친 뒤 읽어 준다 (결과 개수 안내) */}
       <p aria-live="polite" className="sr-only">
-        {showList && !isWaiting ? `검색 결과 ${results.length}개` : ''}
+        {showList && !isStale ? `검색 결과 ${results.length}개` : ''}
       </p>
 
       {showList && (
-        // 팝업이 휴대폰에서도 잘리지 않도록 입력칸 아래에 그대로 펼친다 (떠 있는 층 대신). 길면 안에서 스크롤
-        <div className="overflow-hidden rounded-lg border bg-popover text-popover-foreground">
+        // 떠 있는 목록: absolute top-full = 입력칸 바로 아래에 겹쳐 띄운다. 자리를 차지하지 않아서
+        // 목록이 열리고 닫혀도 팝업 높이가 그대로다 → 가운데 정렬된 팝업이 위아래로 움직여 잘못 누르는 일이 없다.
+        // z-10: 아래 입력칸들 위에 보이게. 높이는 화면 높이의 40%(최대 16rem)까지, 넘치면 목록 안에서 스크롤
+        <div className="absolute top-full right-0 left-0 z-10 mt-1 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-md">
           {searchQuery.isError ? (
             <p role="alert" className="px-3 py-3 text-sm text-destructive">
               {searchQuery.error.message}
@@ -148,20 +159,33 @@ function SecuritySearch({ onSelect }: SecuritySearchProps) {
                 : `"${trimmed}"에 맞는 국내 종목이 없습니다. 해외 종목은 아래에 이름과 통화를 직접 입력하세요.`}
             </p>
           ) : (
-            <ul id={listId} role="listbox" aria-label="종목 검색 결과" className="max-h-64 overflow-y-auto py-1">
+            <ul
+              id={listId}
+              role="listbox"
+              aria-label="종목 검색 결과"
+              // aria-busy: "목록을 새로 받는 중"이라고 화면낭독기에 알린다. 그동안은 흐리게(opacity-50) 보여주고 고를 수 없다
+              aria-busy={isStale}
+              className={cn('max-h-[min(16rem,40svh)] overflow-y-auto py-1 transition-opacity', isStale && 'opacity-50')}
+            >
               {results.map((security, index) => (
                 <li
                   key={security.code}
                   id={optionId(index)}
                   role="option"
-                  aria-selected={index === activeIndex}
+                  aria-selected={!isStale && index === activeIndex}
+                  aria-disabled={isStale}
                   // 마우스 버튼을 누르는 순간 입력칸이 포커스를 잃지(blur → 목록 닫힘) 않게 막는다
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => select(security)}
-                  onMouseMove={() => setActiveIndex(index)}
+                  onClick={() => {
+                    if (!isStale) select(security)
+                  }}
+                  onMouseMove={() => {
+                    if (!isStale) setActiveIndex(index)
+                  }}
                   className={cn(
-                    'flex min-h-11 cursor-pointer items-center justify-between gap-3 px-3 py-2 text-sm',
-                    index === activeIndex && 'bg-accent text-accent-foreground',
+                    'flex min-h-11 items-center justify-between gap-3 px-3 py-2 text-sm',
+                    isStale ? 'cursor-wait' : 'cursor-pointer',
+                    !isStale && index === activeIndex && 'bg-accent text-accent-foreground',
                   )}
                 >
                   <span className="flex min-w-0 flex-col">
