@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { BadgeDollarSign, CandlestickChart, ChartLine, Coins, Landmark, Plus, type LucideIcon } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 import MoneyText from '@/components/common/MoneyText'
+import MarketDataFooter from '@/components/stock/MarketDataFooter'
 import StockFormDialog from '@/components/stock/StockFormDialog'
 import StockListCard from '@/components/stock/StockListCard'
 import { Button } from '@/components/ui/button'
@@ -14,7 +15,7 @@ import { addStock, getStocks, getStockSummary, stocksQueryKey, stockSummaryQuery
 import type { StockInput } from '@/types/stock'
 import { formatPercent } from '@/utils/format'
 
-// 투자 화면 (결정 D31): 합계(평가금액·손익) + 보유 종목 목록 + 종목 등록
+// 투자 화면 (결정 D31): 합계(평가금액·손익) + 보유 종목 목록 + 종목 등록 + 시세 출처 (결정 D37)
 function InvestmentsPage() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -113,6 +114,8 @@ function InvestmentsPage() {
           {others.length > 0 && <StockListCard title="보유 수량 없음" stocks={others} />}
         </>
       )}
+
+      <MarketDataFooter />
 
       <StockFormDialog
         open={isFormOpen}

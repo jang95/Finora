@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import DecimalInput from '@/components/common/DecimalInput'
 import {
   AlertDialog,
@@ -25,11 +26,12 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { cn } from '@/lib/utils'
+import { exchangeRatesQueryKey, getLatestExchangeRates } from '@/services/marketDataService'
 import { parseDecimalInput } from '@/utils/decimal'
 import type { Category } from '@/types/category'
 import { TRADE_TYPE_LABELS, type StockTrade, type StockTradeInput, type StockTradeType } from '@/types/stock'
 import { flattenCategoryTree } from '@/utils/categoryTree'
-import { formatQuantity } from '@/utils/format'
+import { formatExchangeRate, formatMonthDay, formatQuantity } from '@/utils/format'
 import { getToday } from '@/utils/yearMonth'
 
 const TYPE_OPTIONS: StockTradeType[] = ['Buy', 'Sell', 'Dividend']
@@ -77,6 +79,8 @@ function StockTradeForm({ trade, holdingQuantity, currency, categories, onSubmit
   const [tax, setTax] = useState(initial(trade?.tax))
   // 외화 종목의 거래 환율 (1 외화 = ? 원). 이 값으로 예수금·가계부 수입(원화)이 계산된다
   const [exchangeRate, setExchangeRate] = useState(initial(trade?.exchangeRate))
+  // 사용자가 거래 환율 칸을 직접 건드렸는지. 건드리기 전에는 그날 환율(아래 dayRate)을 기본값으로 보여준다
+  const [isRateEdited, setIsRateEdited] = useState(false)
   const [memo, setMemo] = useState(trade?.memo ?? '')
   // 배당을 가계부 수입으로도 기록할지. 새 거래는 켬. 수정이면 지금 연결돼 있는지로 시작 (매수·매도를 배당으로 바꾸면 켬)
   const [recordAsIncome, setRecordAsIncome] = useState(
@@ -94,6 +98,21 @@ function StockTradeForm({ trade, holdingQuantity, currency, categories, onSubmit
   const isEdit = trade !== null
   const isDividend = type === 'Dividend'
   const isForeign = currency !== 'KRW'
+
+  // 그 거래일(없으면 그 전 가장 최근)의 공용 환율 (결정 D37). 새 거래의 "거래 환율" 기본값으로 쓴다.
+  // 날짜를 queryKey에 넣어서 날짜를 바꾸면 그날 환율을 새로 불러온다. 입력 중인 날짜(빈 값)로는 부르지 않는다
+  const isNewForeignTrade = isForeign && !isEdit
+  const ratesQuery = useQuery({
+    queryKey: exchangeRatesQueryKey(date),
+    queryFn: () => getLatestExchangeRates(date),
+    enabled: isNewForeignTrade && /^\d{4}-\d{2}-\d{2}$/.test(date),
+    staleTime: 10 * 60 * 1000,
+  })
+  const dayRate = ratesQuery.data?.find((r) => r.currency === currency)
+  // 칸에 보이는 값: 직접 건드렸거나 수정 중이면 그 값, 아니면 그날 환율(없으면 빈 칸).
+  // useEffect로 상태에 복사하지 않고 그릴 때 계산한다 → 날짜를 바꾸면 기본값도 저절로 따라 바뀐다
+  const usesDayRate = isNewForeignTrade && !isRateEdited && dayRate !== undefined
+  const rateText = usesDayRate ? dayRate.rate.toString() : exchangeRate
   // 금액 칸 이름 뒤에 붙일 통화. 원화 종목은 붙이지 않는다 → "체결 단가 (USD)"
   const unit = isForeign ? ` (${currency})` : ''
   // 수입 카테고리만, 대분류 › 하위 순서로 펼친다 (거래 입력 화면과 같은 방식)
@@ -123,7 +142,7 @@ function StockTradeForm({ trade, holdingQuantity, currency, categories, onSubmit
         // 배당이면 항상 보낸다. 보내지 않으면 Backend는 "지금 상태 유지"로 처리한다
         recordAsIncome: isDividend ? recordAsIncome : undefined,
         categoryId: isDividend && recordAsIncome && categoryId !== '' ? Number(categoryId) : undefined,
-        exchangeRate: isForeign ? toNumber(exchangeRate) : undefined,
+        exchangeRate: isForeign ? toNumber(rateText) : undefined,
       })
     } catch (err) {
       // 예: "그날 보유한 수량보다 많이 팔 수 없습니다."
@@ -168,9 +187,21 @@ function StockTradeForm({ trade, holdingQuantity, currency, categories, onSubmit
 
       {isForeign && (
         <Field id="tradeRate" label={`거래 환율 (1 ${currency} = ? 원)`}>
-          <DecimalInput id="tradeRate" required maxDecimals={4} placeholder="예: 1350.5" value={exchangeRate} onChange={setExchangeRate} />
+          <DecimalInput
+            id="tradeRate"
+            required
+            maxDecimals={4}
+            placeholder="예: 1350.5"
+            value={rateText}
+            onChange={(value) => {
+              setExchangeRate(value)
+              setIsRateEdited(true)
+            }}
+          />
           <Hint>
-            증권사 체결 내역의 적용 환율. 예수금과 가계부 수입을 원화로 계산할 때 씁니다.
+            {usesDayRate &&
+              `${formatMonthDay(dayRate.rateDate)} 매매기준율(${formatExchangeRate(dayRate.rate)}, 한국수출입은행)로 채웠습니다. `}
+            증권사 체결 내역의 적용 환율과 다르면 고치세요. 예수금과 가계부 수입을 원화로 계산할 때 씁니다.
             {currency === 'JPY' && ' 엔화는 1엔 기준입니다 (100엔당 920원이면 9.2).'}
           </Hint>
         </Field>

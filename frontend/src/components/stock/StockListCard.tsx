@@ -6,6 +6,7 @@ import { profitClass } from '@/lib/tones'
 import { cn } from '@/lib/utils'
 import type { Stock } from '@/types/stock'
 import { formatPercent, formatQuantity } from '@/utils/format'
+import { priceBasisLabel } from '@/utils/priceBasis'
 
 interface StockListCardProps {
   title: string
@@ -38,6 +39,10 @@ function StockListCard({ title, stocks }: StockListCardProps) {
                     {stock.currency !== 'KRW' && ` · ${stock.currency}`}
                     {stock.quantity > 0 && ` · ${formatQuantity(stock.quantity)}`}
                   </span>
+                  {/* 보유 중인 종목만: 현재가가 자동 시세(언제 기준)인지 직접 입력인지 (결정 D37) */}
+                  {stock.quantity > 0 && priceBasisLabel(stock) && (
+                    <span className="truncate text-xs text-muted-foreground">{priceBasisLabel(stock)}</span>
+                  )}
                 </span>
                 <StockAmounts stock={stock} />
               </span>

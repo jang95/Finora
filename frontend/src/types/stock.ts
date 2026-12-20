@@ -22,6 +22,11 @@ export const CURRENCY_OPTIONS = [
   { code: 'HKD', label: '홍콩 달러 (HKD)' },
 ] as const
 
+// 현재가(원화 종목) 또는 지금 환율(외화 종목)을 어디서 가져오는지 (결정 D37)
+// - Manual: 직접 입력한 값
+// - Auto: 공용 시세. 원화 종목은 전일 종가(금융위원회), 외화 종목은 매매기준율(한국수출입은행)
+export type PriceSource = 'Manual' | 'Auto'
+
 export interface Stock {
   id: number
   accountId: number
@@ -45,6 +50,9 @@ export interface Stock {
   marketValue?: number // 평가금액 = 현재가 × 보유수량
   unrealizedProfit?: number // 평가손익 (지금 팔면 낼 수수료·세금까지 뺀 값)
   returnRate?: number // 수익률(%) = 평가손익 ÷ 매입금액 × 100
+  priceSource: PriceSource
+  priceDate?: string // 'YYYY-MM-DD'. 원화 종목의 현재가가 자동 시세(전일 종가)일 때 그 기준일. 없으면 직접 입력한 값
+  exchangeRateDate?: string // 'YYYY-MM-DD'. 외화 종목의 지금 환율이 자동 환율일 때 그 고시일
 }
 
 // 종목 등록·수정 입력값. 비율을 보내지 않으면 등록은 기본값(수수료 0.015%, 세금 0.20%), 수정은 지금 값 유지
@@ -57,6 +65,9 @@ export interface StockInput {
   currentExchangeRate?: number // 외화 종목만
   feeRate?: number
   sellTaxRate?: number
+  // 보내지 않으면 등록은 Manual, 수정은 지금 값 유지.
+  // Auto면 원화 종목은 currentPrice, 외화 종목은 currentExchangeRate를 Backend가 무시한다 (자동 값이 대신 쓰인다)
+  priceSource?: PriceSource
 }
 
 export interface StockTrade {

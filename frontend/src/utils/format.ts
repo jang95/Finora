@@ -77,6 +77,12 @@ export function formatFullDate(date: string): string {
   return fullDateFormatter.format(new Date(year, month - 1, day))
 }
 
+// 요일 없이 월·일만. 시세 기준일 "12월 18일 기준"처럼 짧게 쓸 때. '2026-12-18' → "12월 18일"
+export function formatMonthDay(date: string): string {
+  const [, month, day] = date.split('-').map(Number)
+  return `${month}월 ${day}일`
+}
+
 // 소수 여섯째 자리까지 (주식 수량·단가. 해외 소수점 거래는 0.5주처럼 소수가 있다)
 const decimalFormatter = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 6 })
 

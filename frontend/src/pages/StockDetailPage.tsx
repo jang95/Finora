@@ -1,13 +1,15 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight, Gift, Pencil, Plus, type LucideIcon } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight, Gift, Pencil, Plus, RefreshCw, type LucideIcon } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
 import MoneyText from '@/components/common/MoneyText'
+import MarketDataFooter from '@/components/stock/MarketDataFooter'
 import StockFormDialog from '@/components/stock/StockFormDialog'
 import StockTradeFormDialog from '@/components/stock/StockTradeFormDialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { profitClass, TONE_CLASSES, type Tone } from '@/lib/tones'
+import { useAutoQuote } from '@/hooks/useAutoQuote'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/services/api'
 import { accountsQueryKey, getAccounts } from '@/services/assetService'
@@ -29,11 +31,13 @@ import {
   formatDate,
   formatExchangeRate,
   formatMoney,
+  formatMonthDay,
   formatPercent,
   formatPrice,
   formatQuantity,
   formatSignedPrice,
 } from '@/utils/format'
+import { priceBasisLabel } from '@/utils/priceBasis'
 
 // 종목 상세 (결정 D31): 보유수량·평균매수가·손익 + 거래내역 + 매수/매도/배당 입력
 function StockDetailPage() {
@@ -95,6 +99,23 @@ function StockDetailPage() {
     await refresh()
   }
 
+  // "자동 시세로 되돌리기": 지금 값을 그대로 보내고 PriceSource만 Auto로 바꾼다.
+  // Auto면 Backend가 원화 현재가(외화는 환율) 칸을 무시하므로, 직접 입력해 둔 값은 지워지지 않고 남는다 (결정 D37)
+  async function handleRevertToAuto(stock: Stock) {
+    await updateStock(stockId, {
+      accountId: stock.accountId,
+      name: stock.name,
+      symbol: stock.symbol,
+      currency: stock.currency,
+      currentPrice: stock.currentPrice,
+      currentExchangeRate: stock.currentExchangeRate,
+      feeRate: stock.feeRate,
+      sellTaxRate: stock.sellTaxRate,
+      priceSource: 'Auto',
+    })
+    await refresh()
+  }
+
   async function handleStockDelete() {
     await deleteStock(stockId)
     // 먼저 목록으로 이동한다. 남아 있으면 invalidate된 상세를 다시 불러오다 404가 난다 (SavingDetailPage 설명 참고)
@@ -139,11 +160,12 @@ function StockDetailPage() {
       <StockHero stock={stock} />
 
       <div className="flex flex-wrap gap-2">
-        {/* 현재가는 직접 입력한다 (시세 API는 Phase 11). 자주 바꾸는 값이라 버튼 이름에 드러낸다 */}
+        {/* 현재가를 직접 고치는 일이 잦아서 버튼 이름에 드러낸다 (국내 종목은 자동 시세를 쓸 수도 있다, 결정 D37) */}
         <Button variant="outline" onClick={() => setIsStockFormOpen(true)}>
           <Pencil />
           현재가·종목 수정
         </Button>
+        {stock.priceSource === 'Manual' && <RevertToAutoButton stock={stock} onRevert={() => handleRevertToAuto(stock)} />}
       </div>
 
       {/* PC(lg 이상): 왼쪽 요약 + 오른쪽 거래내역 2열 (SavingDetailPage와 같은 배치) */}
@@ -197,6 +219,49 @@ function StockDetailPage() {
         onSubmit={handleStockUpdate}
         onDelete={handleStockDelete}
       />
+
+      <MarketDataFooter />
+    </div>
+  )
+}
+
+// 직접 입력으로 바꾼 종목을 다시 자동 시세로 (결정 D37). 자동으로 받을 값이 있을 때만 보인다
+// (원화: 종목코드가 공용 종목 목록에 있음, 외화: 그 통화 환율이 있음 — 없는데 Auto로 보내면 Backend가 400)
+function RevertToAutoButton({ stock, onRevert }: { stock: Stock; onRevert: () => Promise<void> }) {
+  const quote = useAutoQuote(stock.currency, stock.symbol)
+  const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState('')
+  if (quote === undefined) return null
+
+  async function handleClick() {
+    setError('')
+    setIsSaving(true)
+    try {
+      await onRevert()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '바꾸지 못했습니다.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const isForeign = stock.currency !== 'KRW'
+  return (
+    <div className="flex flex-col gap-1">
+      <Button variant="outline" disabled={isSaving} onClick={handleClick}>
+        <RefreshCw />
+        {isSaving ? '바꾸는 중...' : isForeign ? '자동 환율로 되돌리기' : '자동 시세로 되돌리기'}
+      </Button>
+      <span className="text-xs text-muted-foreground">
+        {isForeign
+          ? `${formatMonthDay(quote.date)} 매매기준율 ${formatExchangeRate(quote.value)}`
+          : `${formatMonthDay(quote.date)} 종가 ${formatPrice(quote.value, 'KRW')}`}
+      </span>
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   )
 }
@@ -289,9 +354,14 @@ function StockStats({ stock }: { stock: Stock }) {
       </Tile>
       <Tile label="현재가">
         <Value>{stock.currentPrice !== undefined ? formatPrice(stock.currentPrice, stock.currency) : '-'}</Value>
-        {stock.priceUpdatedAt && (
+        {/* 자동 시세면 "전일 종가 · 12월 18일 기준", 직접 입력이면 입력한 시각 (결정 D37) */}
+        {stock.priceDate ? (
           // break-keep: 한글 단어 중간("입/력")에서 줄을 바꾸지 않는다 (CSS word-break: keep-all)
-          <span className="text-xs break-keep text-muted-foreground">{formatPriceTime(stock.priceUpdatedAt)} 입력</span>
+          <span className="text-xs break-keep text-muted-foreground">{priceBasisLabel(stock)}</span>
+        ) : (
+          stock.priceUpdatedAt && (
+            <span className="text-xs break-keep text-muted-foreground">직접 입력 · {formatPriceTime(stock.priceUpdatedAt)}</span>
+          )
         )}
       </Tile>
       <Tile label="매입금액">
@@ -309,6 +379,12 @@ function StockStats({ stock }: { stock: Stock }) {
             <span>
               지금 <span className="font-semibold">{stock.currentExchangeRate !== undefined ? formatExchangeRate(stock.currentExchangeRate) : '-'}</span>
             </span>
+            {/* 지금 환율이 자동(수출입은행 매매기준율)이면 고시일, 아니면 직접 입력 (결정 D37) */}
+            {stock.currentExchangeRate !== undefined && (
+              <span className="text-xs break-keep text-muted-foreground">
+                {stock.exchangeRateDate ? `${formatMonthDay(stock.exchangeRateDate)} 기준 매매기준율` : '직접 입력'}
+              </span>
+            )}
           </span>
         </Tile>
       )}

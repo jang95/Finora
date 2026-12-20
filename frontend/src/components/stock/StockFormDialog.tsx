@@ -23,10 +23,14 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import SecuritySearch from '@/components/stock/SecuritySearch'
+import { useAutoQuote, type AutoQuote } from '@/hooks/useAutoQuote'
 import { cn } from '@/lib/utils'
 import { parseDecimalInput } from '@/utils/decimal'
+import { formatExchangeRate, formatMonthDay, formatPrice } from '@/utils/format'
 import type { Account } from '@/types/asset'
-import { CURRENCY_OPTIONS, type Stock, type StockInput } from '@/types/stock'
+import type { Security } from '@/types/marketData'
+import { CURRENCY_OPTIONS, type PriceSource, type Stock, type StockInput } from '@/types/stock'
 
 interface StockFormDialogProps {
   open: boolean
@@ -38,7 +42,7 @@ interface StockFormDialogProps {
   onDelete: () => Promise<void>
 }
 
-// 종목 등록·수정 팝업. 현재가도 여기서 고친다 (시세 API는 Phase 11)
+// 종목 등록·수정 팝업. 국내 종목은 검색해서 고르면 전일 종가를 자동으로 쓴다 (결정 D37). 직접 입력한 현재가도 여기서 고친다
 function StockFormDialog({ open, onOpenChange, ...formProps }: StockFormDialogProps) {
   const isEdit = formProps.stock !== null
   // useRef: 화면의 입력칸(DOM)을 가리키는 상자. priceRef.current가 그 입력칸이다 (값이 바뀌어도 다시 그리지 않는다)
@@ -54,11 +58,21 @@ function StockFormDialog({ open, onOpenChange, ...formProps }: StockFormDialogPr
           event.preventDefault()
           priceRef.current?.focus()
         }}
+        // Esc는 원래 팝업을 닫는다. 종목 검색 목록이 열려 있으면 목록만 닫히게 팝업 닫기를 취소한다.
+        // (Radix는 Esc를 입력칸보다 먼저 받아서, 입력칸에서 막을 수 없다 → 여기서 "지금 포커스가 열린 검색칸인지" 확인)
+        onEscapeKeyDown={(event) => {
+          const active = document.activeElement
+          if (active?.getAttribute('role') === 'combobox' && active.getAttribute('aria-expanded') === 'true') {
+            event.preventDefault()
+          }
+        }}
       >
         <DialogHeader>
           <DialogTitle>{isEdit ? '종목 수정' : '종목 등록'}</DialogTitle>
           <DialogDescription>
-            {isEdit ? '현재가를 바꾸면 평가금액과 평가손익이 다시 계산됩니다.' : '증권 계좌에 가진 종목을 등록하세요.'}
+            {isEdit
+              ? '현재가를 바꾸면 평가금액과 평가손익이 다시 계산됩니다.'
+              : '국내 종목은 검색해서 고르면 전일 종가가 자동으로 들어갑니다. 해외 종목은 직접 입력하세요.'}
           </DialogDescription>
         </DialogHeader>
         {/* Radix Dialog는 닫히면 안의 내용을 화면에서 없앤다(unmount) → 열 때마다 새 폼이 만들어져 지난번 입력이 남지 않는다 */}
@@ -87,20 +101,63 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
   const [feeRate, setFeeRate] = useState(stock?.feeRate.toString() ?? '')
   const [sellTaxRate, setSellTaxRate] = useState(stock?.sellTaxRate.toString() ?? '')
 
+  // 현재가(원화 종목)·지금 환율(외화 종목)을 자동 시세로 쓸지 (결정 D37). 수정이면 지금 설정, 새 종목은 직접 입력부터
+  const [priceSource, setPriceSource] = useState<PriceSource>(stock?.priceSource ?? 'Manual')
+  // 검색으로 고른 종목. 고른 직후에는 서버에 종목코드로 다시 묻기 전에도 종가를 바로 보여줄 수 있게 들고 있는다
+  const [picked, setPicked] = useState<Security | null>(null)
   // 원화 ↔ 외화로 바꾸면 수수료·세금률도 그 시장의 기본값으로 바꿔 준다 (국내 0.015%/0.2%, 해외 0.25%/0%).
   // 그대로 두면 미국 주식에 국내 증권거래세 0.2%가 남는 식의 실수가 생긴다. 외화끼리(USD → JPY) 바꿀 때는 그대로 둔다
   function changeCurrency(next: string) {
     if ((next === 'KRW') !== (currency === 'KRW')) {
       setFeeRate(next === 'KRW' ? '0.015' : '0.25')
       setSellTaxRate(next === 'KRW' ? '0.2' : '0')
+      // 원화 ↔ 외화를 오가면 "자동으로 받는 값"이 현재가 ↔ 환율로 바뀐다.
+      // 외화는 환율을 자동으로 시작하고(공용 환율이 없으면 직접 입력한 값을 쓴다), 원화는 검색으로 다시 고를 때까지 직접 입력
+      setPriceSource(next === 'KRW' ? 'Manual' : 'Auto')
     }
     setCurrency(next)
   }
+
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
   const isEdit = stock !== null
   const isForeign = currency !== 'KRW'
+  // 거래가 생긴 외화 종목은 통화를 원화로 바꿀 수 없어서, 국내 종목 검색(고르면 KRW로 바뀜)을 숨긴다
+  const canSearch = !(isEdit && hasTrades && isForeign)
+
+  // 자동으로 받을 수 있는 값 (원화: 전일 종가, 외화: 지금 환율). 없으면 undefined → 자동 시세를 켤 수 없다
+  const lookedUpQuote = useAutoQuote(currency, symbol)
+  const pickedQuote: AutoQuote | undefined =
+    !isForeign && picked !== null && picked.code === symbol.trim().toUpperCase()
+      ? { value: picked.closePrice, date: picked.priceDate }
+      : undefined
+  const autoQuote = pickedQuote ?? lookedUpQuote
+  const isAuto = priceSource === 'Auto'
+
+  // 입력칸에 보이는 값: 자동이고 값을 알면 자동 값, 아니면 직접 입력한 값.
+  // 상태(state)에 복사해 두지 않고 그릴 때마다 계산한다 → 자동 값이 늦게 도착해도 따로 맞출 필요가 없다
+  const priceText = !isForeign && isAuto && autoQuote ? autoQuote.value.toString() : currentPrice
+  const rateText = isForeign && isAuto && autoQuote ? autoQuote.value.toString() : currentRate
+
+  // 검색 결과를 고르면 이름·종목코드·통화(KRW)를 채우고 자동 시세를 켠다
+  function pickSecurity(security: Security) {
+    setPicked(security)
+    setName(security.name)
+    setSymbol(security.code)
+    changeCurrency('KRW')
+    setPriceSource('Auto')
+  }
+
+  // 자동 값을 직접 고치면 그 순간부터 직접 입력. 입력칸에 보이던 자동 값에서 이어서 고친 글자가 그대로 직접 입력값이 된다
+  function editPrice(value: string) {
+    setCurrentPrice(value)
+    if (!isForeign) setPriceSource('Manual')
+  }
+  function editRate(value: string) {
+    setCurrentRate(value)
+    setPriceSource('Manual')
+  }
 
   // 빈 칸이면 undefined (JSON에서 빠짐), 아니면 숫자. Number('0.015') → 0.015
   // 입력칸 문자열 → 숫자 (빈 칸, 입력 중인 "0."은 undefined. utils/decimal.ts 설명 참고)
@@ -121,6 +178,9 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
         currentExchangeRate: isForeign ? toNumber(currentRate) : undefined,
         feeRate: toNumber(feeRate),
         sellTaxRate: toNumber(sellTaxRate),
+        // Auto면 Backend가 자동 값이 대신하는 칸(원화 현재가·외화 환율)을 무시한다.
+        // 그래서 위 두 칸에는 화면에 보이는 자동 값이 아니라 직접 입력해 둔 값(자동 값이 없을 때 대신 쓰는 값)을 보낸다
+        priceSource,
       })
     } catch (err) {
       // Backend 검사 문구(예: "같은 계좌에 같은 이름의 종목이 있습니다.")가 ApiError.message로 온다
@@ -165,6 +225,13 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
         {isEdit && hasTrades && <Hint>거래가 있는 종목은 계좌를 바꿀 수 없습니다.</Hint>}
       </Field>
 
+      {canSearch && (
+        <Field id="securitySearch" label="국내 종목 검색">
+          <SecuritySearch onSelect={pickSecurity} />
+          <Hint>고르면 이름·종목코드가 채워지고 현재가로 전일 종가를 씁니다. 해외 종목은 검색하지 말고 아래에 직접 입력하세요.</Hint>
+        </Field>
+      )}
+
       <Field id="stockName" label="종목 이름">
         <Input
           id="stockName"
@@ -184,7 +251,12 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
           maxLength={20}
           placeholder="예: 000000"
           value={symbol}
-          onChange={(event) => setSymbol(event.target.value)}
+          onChange={(event) => {
+            setSymbol(event.target.value)
+            // 원화 종목의 자동 시세는 종목코드로 연결된다. 코드를 고치면 연결이 끊기므로 직접 입력으로 바꾼다
+            // (고친 코드가 공용 목록에 있으면 현재가 아래 "자동 시세 쓰기"로 다시 켤 수 있다)
+            if (!isForeign) setPriceSource('Manual')
+          }}
         />
       </Field>
 
@@ -211,17 +283,33 @@ function StockForm({ stock, accounts, hasTrades, onSubmit, onDelete, onCancel, p
       </Field>
 
       <Field id="stockPrice" label={isForeign ? `현재가 (${currency}, 선택)` : '현재가 (선택)'}>
-        <DecimalInput id="stockPrice" ref={priceRef} maxDecimals={6} value={currentPrice} onChange={setCurrentPrice} />
-        <Hint>비워 두면 평가금액 대신 매입금액으로 보여줍니다.</Hint>
+        <DecimalInput id="stockPrice" ref={priceRef} maxDecimals={6} value={priceText} onChange={editPrice} />
+        {isForeign ? (
+          <Hint>해외 종목의 현재가는 직접 입력합니다. 비워 두면 평가금액 대신 매입금액으로 보여줍니다.</Hint>
+        ) : (
+          <AutoStatus
+            isAuto={isAuto}
+            quote={autoQuote}
+            autoText={(quote) => `전일 종가 · ${formatMonthDay(quote.date)} 기준 (출처: 금융위원회)`}
+            offerText={(quote) => `${formatMonthDay(quote.date)} 종가 ${formatPrice(quote.value, 'KRW')}`}
+            onUseAuto={() => setPriceSource('Auto')}
+            fallback="비워 두면 평가금액 대신 매입금액으로 보여줍니다."
+          />
+        )}
       </Field>
 
       {isForeign && (
         <Field id="stockRate" label={`지금 환율 (1 ${currency} = ? 원)`}>
-          <DecimalInput id="stockRate" maxDecimals={4} placeholder="예: 1350.5" value={currentRate} onChange={setCurrentRate} />
-          <Hint>
-            현재가를 원화로 바꿀 때 씁니다. 현재가와 환율이 모두 있어야 평가손익을 계산합니다.
-            {currency === 'JPY' && ' 엔화는 1엔 기준입니다 (100엔당 920원이면 9.2).'}
-          </Hint>
+          <DecimalInput id="stockRate" maxDecimals={4} placeholder="예: 1350.5" value={rateText} onChange={editRate} />
+          <AutoStatus
+            isAuto={isAuto}
+            quote={autoQuote}
+            autoText={(quote) => `매매기준율 · ${formatMonthDay(quote.date)} 기준 (출처: 한국수출입은행)`}
+            offerText={(quote) => `${formatMonthDay(quote.date)} ${formatExchangeRate(quote.value)}`}
+            onUseAuto={() => setPriceSource('Auto')}
+            fallback="현재가를 원화로 바꿀 때 씁니다. 현재가와 환율이 모두 있어야 평가손익을 계산합니다."
+          />
+          {currency === 'JPY' && <Hint>엔화는 1엔 기준입니다 (100엔당 920원이면 9.2).</Hint>}
         </Field>
       )}
 
@@ -295,6 +383,41 @@ function Field({ id, label, children }: { id: string; label: string; children: R
   )
 }
 
+
+// 자동 시세 칸 아래 안내 (결정 D37)
+// - 자동이고 값이 있음: "전일 종가 · 12월 18일 기준" (직접 고치면 직접 입력으로 바뀐다고 알려준다)
+// - 직접 입력인데 자동 값이 있음: "직접 입력" + 자동 시세로 바꾸는 버튼
+// - 자동 값이 없음: 원래 안내 문구
+interface AutoStatusProps {
+  isAuto: boolean
+  quote: AutoQuote | undefined
+  autoText: (quote: AutoQuote) => string
+  offerText: (quote: AutoQuote) => string
+  onUseAuto: () => void
+  fallback: string
+}
+
+function AutoStatus({ isAuto, quote, autoText, offerText, onUseAuto, fallback }: AutoStatusProps) {
+  if (quote === undefined) {
+    return <Hint>{isAuto ? `자동 시세가 아직 없어 직접 입력한 값을 씁니다. ${fallback}` : fallback}</Hint>
+  }
+  if (isAuto) {
+    return (
+      <Hint>
+        <span className="font-medium text-foreground">자동</span> · {autoText(quote)}. 직접 고치면 직접 입력으로 바뀝니다.
+      </Hint>
+    )
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+      <span>직접 입력</span>
+      {/* h-auto p-0: 글자 크기 링크 모양 버튼. type="button": 폼 안의 버튼이 저장(submit)으로 동작하지 않게 */}
+      <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={onUseAuto}>
+        자동 시세 쓰기 ({offerText(quote)})
+      </Button>
+    </div>
+  )
+}
 // 입력칸 아래 작은 안내 글
 function Hint({ children, className }: { children: ReactNode; className?: string }) {
   return <p className={cn('text-xs text-muted-foreground', className)}>{children}</p>
