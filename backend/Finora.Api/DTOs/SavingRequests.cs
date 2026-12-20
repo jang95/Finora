@@ -53,6 +53,7 @@ public record UpdateSavingStatusRequest(
 // RecordAsIncome, CategoryId는 이자(Interest)일 때만 쓴다:
 //   RecordAsIncome — 가계부 수입으로도 기록할지 (비우면 켬, 결정 D24)
 //   CategoryId — 그 수입의 카테고리. 비우면 내 "이자" 수입 카테고리
+// AccountId는 입금(Deposit)·출금(Withdrawal)일 때만 쓴다 (선택, 결정 D35): 입금은 이 계좌에서 꺼낸 돈, 출금은 이 계좌로 보낸 돈
 public record SaveSavingEntryRequest(
     [Required(ErrorMessage = "날짜를 입력하세요.")]
     DateOnly? Date,
@@ -68,7 +69,9 @@ public record SaveSavingEntryRequest(
 
     bool? RecordAsIncome,
 
-    int? CategoryId);
+    int? CategoryId,
+
+    int? AccountId);
 
 // 적금·예금을 끝내는 방법. Maturity = 만기 수령, Cancel = 중도해지
 // (DB에 따로 저장하지 않는다. 만들어지는 출금 기록의 메모로 남는다)

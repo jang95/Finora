@@ -197,6 +197,8 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), "적금·예금은 출금할 수 없습니다. 만기 수령 또는 중도해지를 사용하세요.");
         if (ValidateEntry(saving, request) is { } error)
             return ServiceResult<SavingEntryResponse>.Invalid(error.Field, error.Message);
+        if (await AccountErrorAsync(type, request.AccountId, currentAccountId: null, cancellationToken) is { } accountError)
+            return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.AccountId), accountError);
 
         if (saving.Status != SavingStatus.Active)
             return ServiceResult<SavingEntryResponse>.Conflict("진행 중인 저금에만 기록할 수 있습니다.");
@@ -243,6 +245,8 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), "기록 종류는 바꿀 수 없습니다. 지우고 다시 입력하세요.");
         if (ValidateEntry(entry.Saving, request) is { } error)
             return ServiceResult<SavingEntryResponse>.Invalid(error.Field, error.Message);
+        if (await AccountErrorAsync(entry.Type, request.AccountId, entry.AccountId, cancellationToken) is { } accountError)
+            return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.AccountId), accountError);
         if (entry.Type == SavingEntryType.Withdrawal
             && request.Amount!.Value > await BalanceAsync(savingId, exceptEntryId: entryId, cancellationToken))
             return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Amount), "현재 금액보다 많이 뺄 수 없습니다.");
@@ -459,11 +463,12 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         }).ToList();
     }
 
-    // 기록 → 응답 DTO. 연결된 거래가 있으면 그 카테고리 Id·이름을 JOIN으로 가져온다 (없으면 null)
+    // 기록 → 응답 DTO. 연결된 거래가 있으면 그 카테고리 Id·이름을, 연결된 계좌가 있으면 계좌 이름을 JOIN으로 가져온다 (없으면 null)
     private static IQueryable<SavingEntryResponse> ToEntryResponses(IQueryable<SavingEntry> entries) =>
         entries.Select(e => new SavingEntryResponse(
             e.Id, e.Date, e.Type, e.Amount, e.Memo, e.TransactionId,
-            e.Transaction!.CategoryId, e.Transaction.Category!.Name));
+            e.Transaction!.CategoryId, e.Transaction.Category!.Name,
+            e.AccountId, e.Account!.Name));
 
     private async Task<SavingResponse> GetResponseAsync(int id, CancellationToken cancellationToken) =>
         (await LoadResponsesAsync(db.Savings.Where(s => s.Id == id), cancellationToken)).Single();
@@ -541,6 +546,8 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         entry.Date = request.Date!.Value;
         entry.Amount = request.Amount!.Value;
         entry.Memo = Clean(request.Memo);
+        // 이자에는 AccountErrorAsync가 계좌를 막으므로 여기 오는 값은 항상 null이다
+        entry.AccountId = request.AccountId;
         entry.UpdatedAt = now;
     }
 
@@ -607,6 +614,18 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         if (request.Date!.Value < saving.StartDate)
             return (nameof(request.Date), "날짜는 시작일(가입일) 이후여야 합니다.");
         return null;
+    }
+
+    // 입금·출금에 고른 계좌 확인 (결정 D35). 문제가 없으면 null.
+    // - 기록에 이미 연결된 계좌를 그대로 두면 통과 (사용 안 함으로 바꾼 계좌의 옛 기록도 금액·메모는 고칠 수 있게. 거래와 같은 규칙)
+    // - 이자에는 계좌를 연결하지 않는다: 이자는 저금 안에 쌓이는 돈이라 계좌에도 더하면 총자산에서 두 번 센다 (결정 D30)
+    // - 새로 고른 계좌는 내 계좌 + 사용 중 (AccountService.SelectableErrorAsync, 거래와 같은 헬퍼). 증권 계좌도 된다
+    private async Task<string?> AccountErrorAsync(SavingEntryType type, int? accountId, int? currentAccountId, CancellationToken cancellationToken)
+    {
+        if (accountId is null || accountId == currentAccountId) return null;
+        if (type is not (SavingEntryType.Deposit or SavingEntryType.Withdrawal))
+            return "계좌는 입금·출금에서만 선택할 수 있습니다.";
+        return await AccountService.SelectableErrorAsync(db, accountId.Value, cancellationToken);
     }
 
     // 금액 공통 규칙 (TransactionService.ValidateAsync와 같다). 문제가 없으면 null

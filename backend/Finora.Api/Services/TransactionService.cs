@@ -244,16 +244,10 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
                 || (isTransfer && current.Type == TransactionType.Transfer && accountId == current.ToAccountId)))
             return null;
 
-        // 카테고리와 같이 "내 계좌"인지 확인한다. 남의 계좌 Id는 Global Query Filter 때문에 찾지 못한다
-        var isActive = await db.Accounts
-            .Where(a => a.Id == accountId)
-            .Select(a => (bool?)a.IsActive)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (isActive is null)
-            return Invalid(field, "계좌를 찾을 수 없습니다.");
-        if (isActive == false)
-            return Invalid(field, "사용하지 않는 계좌입니다. 다른 계좌를 선택하세요.");
-        return null;
+        // 새로 고른 계좌는 "내 계좌"이고 사용 중이어야 한다 (저금 기록과 같은 규칙, AccountService.SelectableErrorAsync)
+        return await AccountService.SelectableErrorAsync(db, accountId, cancellationToken) is { } message
+            ? Invalid(field, message)
+            : null;
     }
 
     private static ServiceResult<TransactionResponse> Invalid(string field, string message) =>

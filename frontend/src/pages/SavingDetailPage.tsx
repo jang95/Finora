@@ -43,6 +43,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { TONE_CLASSES, type Tone } from '@/lib/tones'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/services/api'
+import { accountsQueryKey, getAccounts } from '@/services/assetService'
 import {
   addSavingEntry,
   closeSaving,
@@ -113,12 +114,17 @@ function SavingDetailPage() {
     enabled: bankName !== undefined && detailQuery.data !== undefined && detailQuery.data.saving.balance > 0,
   })
 
+  // 입금·출금에 연결할 계좌 목록 (결정 D35). 자산·가계부 화면과 같은 queryKey라 캐시를 같이 쓴다
+  const accountsQuery = useQuery({ queryKey: accountsQueryKey, queryFn: getAccounts })
+
   // 기록이 바뀌면 이 상세뿐 아니라 목록·합계(['savings'] 아래 전부)도 낡은 데이터가 된다.
   // 이자 기록은 가계부 수입도 함께 만들거나 지우므로 ['transactions']도 invalidate한다 (가계부·대시보드·통계가 다시 불러옴)
+  // 계좌에 연결한 입금·출금은 계좌 잔액·총자산을 바꾸므로 ['accounts']도 invalidate한다 (결정 D35)
   async function refresh() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: savingsQueryKey }),
       queryClient.invalidateQueries({ queryKey: transactionsQueryKey }),
+      queryClient.invalidateQueries({ queryKey: accountsQueryKey }),
     ])
   }
 
@@ -349,6 +355,7 @@ function SavingDetailPage() {
         onOpenChange={setIsFormOpen}
         savingKind={saving.kind}
         entry={editingEntry}
+        accounts={accountsQuery.data ?? []}
         onSubmit={handleSubmit}
         onDelete={handleDelete}
       />
@@ -600,7 +607,8 @@ const ENTRY_STYLES: Record<SavingEntry['type'], { icon: LucideIcon; tone: Tone }
 
 // 기록 한 줄. 출금은 빼는 돈이라 −, 나머지(기존 금액·입금·이자)는 +로 보여준다.
 function EntryRow({ entry, onClick }: { entry: SavingEntry; onClick?: () => void }) {
-  const detail = [formatDate(entry.date), entry.memo, entry.transactionId !== undefined && '가계부 수입 연결']
+  // 계좌를 연결한 입금·출금은 계좌 이름도 보여준다 (결정 D35)
+  const detail = [formatDate(entry.date), entry.accountName, entry.memo, entry.transactionId !== undefined && '가계부 수입 연결']
     .filter(Boolean)
     .join(' · ')
   const { icon: Icon, tone } = ENTRY_STYLES[entry.type]

@@ -332,6 +332,9 @@ namespace Finora.Api.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("AccountId")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("Amount")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
@@ -365,6 +368,8 @@ namespace Finora.Api.Data.Migrations
                         .HasColumnType("text");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
 
                     b.HasIndex("SavingId")
                         .IsUnique()
@@ -758,6 +763,11 @@ namespace Finora.Api.Data.Migrations
 
             modelBuilder.Entity("Finora.Api.Data.Entities.SavingEntry", b =>
                 {
+                    b.HasOne("Finora.Api.Data.Entities.Account", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("Finora.Api.Data.Entities.Saving", "Saving")
                         .WithMany()
                         .HasForeignKey("SavingId")
@@ -774,6 +784,8 @@ namespace Finora.Api.Data.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Account");
 
                     b.Navigation("Saving");
 

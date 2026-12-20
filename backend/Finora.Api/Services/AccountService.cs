@@ -79,6 +79,9 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
         // 이체의 받는 계좌로 쓰인 경우도 같다 (결정 D34)
         if (await db.Transactions.AnyAsync(t => t.AccountId == id || t.ToAccountId == id, cancellationToken))
             return ServiceResult<bool>.Conflict("거래가 있는 계좌는 삭제할 수 없습니다. 더 이상 사용하지 않는 계좌로 바꾸세요.");
+        // 저금 입금·출금에 연결된 계좌도 같다 (결정 D35)
+        if (await db.SavingEntries.AnyAsync(e => e.AccountId == id, cancellationToken))
+            return ServiceResult<bool>.Conflict("저금 기록이 연결된 계좌는 삭제할 수 없습니다. 더 이상 사용하지 않는 계좌로 바꾸세요.");
         // 주식 종목도 같다 (DB도 NoAction으로 막는다, 결정 D31)
         if (await db.Stocks.AnyAsync(s => s.AccountId == id, cancellationToken))
             return ServiceResult<bool>.Conflict("주식 종목이 있는 계좌는 삭제할 수 없습니다. 더 이상 사용하지 않는 계좌로 바꾸세요.");
@@ -90,7 +93,24 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
 
     // ---- 내부 도우미 ----
 
+    // 거래·저금 기록에 새로 고른 계좌가 "내 계좌"이고 사용 중인지 확인한다. 문제가 없으면 null, 있으면 오류 문구.
+    // 남의 계좌 Id는 Global Query Filter 때문에 찾지 못한다 → "찾을 수 없음" (카테고리와 같다)
+    // TransactionService와 SavingService가 같은 규칙을 쓰도록 여기 한 곳에 둔다.
+    // static: 객체(this) 없이 AccountService.SelectableErrorAsync(...)로 부른다. 그래서 db를 인자로 받는다
+    // (이미 연결된 계좌를 그대로 두는 경우는 부르는 쪽에서 먼저 통과시킨다 — 사용 안 함 계좌의 옛 기록도 고칠 수 있게)
+    internal static async Task<string?> SelectableErrorAsync(FinoraDbContext db, int accountId, CancellationToken cancellationToken)
+    {
+        var isActive = await db.Accounts
+            .Where(a => a.Id == accountId)
+            .Select(a => (bool?)a.IsActive)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (isActive is null) return "계좌를 찾을 수 없습니다.";
+        if (isActive == false) return "사용하지 않는 계좌입니다. 다른 계좌를 선택하세요.";
+        return null;
+    }
+
     // 계좌 → 응답. 잔액 = 기준 금액 + 기준일부터 오늘까지 이 계좌에 연결된 거래(수입은 더하고 지출·보낸 이체는 빼고 받은 이체는 더한다) (결정 D30, D34)
+    //   + 이 계좌에 연결한 저금 출금은 더하고 입금은 뺀다 (결정 D35)
     //   + 증권 계좌라면 그 계좌 종목의 매수·매도·배당 (예수금, 결정 D31. 식은 StockCalculator.NetAmount와 같다)
     // - 기준일보다 앞선 거래: 이미 기준 금액에 들어 있다고 본다 (주식 거래도 같다. 보유수량 계산에는 그대로 들어간다)
     // - 내일 이후로 적은 거래: 아직 일어나지 않았으므로 그날이 되면 반영된다
@@ -108,6 +128,11 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
             + db.Transactions
                 .Where(t => t.Type == TransactionType.Transfer && t.ToAccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= today)
                 .Sum(t => t.Amount)
+            // 저금 입금·출금(결정 D35): 입금은 이 계좌에서 저금으로 옮긴 돈(−), 출금은 저금에서 이 계좌로 받은 돈(+).
+            // 총자산에서는 계좌에서 빠진 만큼 저금이 늘어 두 번 세지 않는다. 기준일 ~ 오늘 범위는 거래와 같다
+            + db.SavingEntries
+                .Where(e => e.AccountId == a.Id && e.Date >= a.OpeningDate && e.Date <= today)
+                .Sum(e => e.Type == SavingEntryType.Withdrawal ? e.Amount : -e.Amount)
             + db.StockTrades
                 // 탐색 속성 t.Stock → SQL JOIN으로 종목의 계좌를 본다
                 .Where(t => t.Stock.AccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= today)

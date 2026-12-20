@@ -40,6 +40,12 @@ public class SavingEntry
 
     public Transaction? Transaction { get; set; }
 
+    // 입금·출금에 연결한 내 계좌 (선택, 결정 D35). 입금이면 그 계좌에서 돈이 빠지고(−), 출금이면 그 계좌로 들어온다(+).
+    // 기존 금액(Opening)·이자(Interest)는 항상 null (Opening은 과거 돈, 이자는 저금 안에 쌓이는 돈)
+    public int? AccountId { get; set; }
+
+    public Account? Account { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }

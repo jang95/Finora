@@ -162,6 +162,11 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
                 .WithMany()
                 .HasForeignKey(x => x.TransactionId)
                 .OnDelete(DeleteBehavior.SetNull);
+            // 입금·출금에 연결한 계좌 (결정 D35). 거래의 계좌와 같이 NoAction: 기록이 연결된 계좌는 지우지 못한다
+            e.HasOne(x => x.Account)
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.NoAction);
 
             e.HasQueryFilter(x => x.UserId == CurrentUserId);
         });

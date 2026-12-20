@@ -310,6 +310,28 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task SavingEntries_CannotUseOtherUsersAccount()
+    {
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        var accountResponse = await clientA.PostAsJsonAsync("/api/accounts", new { name = "A의 통장", type = "Bank", openingBalance = 100000, openingDate = "2026-01-01" });
+        var accountA = (await accountResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var savingB = await CreateFreeSavingAsync(clientB);
+
+        // B가 자기 저금 입금·출금에 A의 계좌를 연결할 수 없다 (남의 계좌는 없는 계좌와 같다 → 400)
+        var deposit = await clientB.PostAsJsonAsync($"/api/savings/{savingB}/entries", new { date = "2026-03-15", type = "Deposit", amount = 1000, accountId = accountA });
+        Assert.Equal(HttpStatusCode.BadRequest, deposit.StatusCode);
+        // 자기 기록을 수정해서 A의 계좌로 바꾸는 것도 안 된다
+        var own = await clientB.PostAsJsonAsync($"/api/savings/{savingB}/entries", new { date = "2026-03-15", type = "Deposit", amount = 1000 });
+        var ownId = (await own.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var changed = await clientB.PutAsJsonAsync($"/api/savings/{savingB}/entries/{ownId}", new { date = "2026-03-15", type = "Deposit", amount = 1000, accountId = accountA });
+        Assert.Equal(HttpStatusCode.BadRequest, changed.StatusCode);
+
+        // A의 잔액은 그대로
+        Assert.Equal(100000m, (await clientA.GetFromJsonAsync<JsonElement>("/api/accounts"))[0].GetProperty("balance").GetDecimal());
+    }
+
+    [Fact]
     public async Task Savings_OtherUserCannotSeeChangeOrRecordIntoSaving()
     {
         var clientA = await RegisterAndLoginAsync();
