@@ -834,7 +834,7 @@ Phase 8의 남은 일보다 먼저 한다. 설계는 결정 D31.
 - [x] 설계 결정 (결정 D37: 공공 API·하루 한 번·공용 테이블 `Securities`·`ExchangeRates`, 종목은 기존 `Symbol`로 연결, `PriceSource` 하나로 현재가·환율 자동/직접)
 - [x] Backend: 공용 테이블 + Migration `AddMarketData`, 설정(Options 패턴, 키는 User Secrets·환경 변수), 시세 클라이언트(typed HttpClient, 최근 영업일 탐색, 실패는 예외 대신 결과), 자동 갱신 `MarketDataRefreshService`(BackgroundService) + 수동 명령어 `market refresh`
 - [x] Backend: 종목 자동 시세(원화 현재가·외화 환율, 조회할 때 계산), 직접 고치면 Manual·되돌리기 Auto, API `GET /api/securities?q=`·`GET /api/exchange-rates/latest[?date=]`·`GET /api/market-data/status`, 테스트(가짜 HTTP 응답, 시각 조건, upsert, 검색, 사용자 분리)
-- [ ] 화면: 종목 등록 창 검색, "전일 종가 ○월 ○일 기준 · 출처" 표시, 자동 갱신 꺼짐 안내, 거래 환율 기본값
+- [x] 화면: 종목 등록 창 검색, "전일 종가 ○월 ○일 기준 · 출처" 표시, 자동 갱신 꺼짐 안내(주식·환율 따로), 거래 환율 기본값
 - [ ] 인증키 발급 후 실제 응답 확인 (`market refresh`) + 운영 배포
 
 규칙:
@@ -866,7 +866,7 @@ AI 분석 (Backend에서 호출)
 
 - [x] 설계 결정 (결정 D38: 보낼 데이터·실행 시점·동의 방식은 사용자 결정, 모델·SDK·구조화 출력·하루 10회)
 - [x] Backend: 동의(`AspNetUsers.AiConsentAt`, 끄면 분석 삭제), `AiMonthlyReports` 테이블(Migration `AddAiReports`), 입력 만들기(`AiInputBuilder`, 집계값만), 미리보기 API, Claude SDK 클라이언트(`IAiAnalysisClient` 경계), 답 검사(`AiReportParser`), 하루 횟수·동시 실행 제한, 가짜 클라이언트 테스트(메모·이름 미포함, 동의·키·미래 달·한도·덮어쓰기·사용자 분리·잘못된 답·거절)
-- [ ] Frontend: 설정 화면 "AI 분석" 카드(설명·미리보기·동의 토글), 통계 화면 "AI 월간 분석" 카드
+- [x] Frontend: 설정 화면 "AI 분석" 카드(설명·미리보기·동의 토글), 통계 화면 "AI 월간 분석" 카드(위젯이 아닌 고정 카드)
 - [ ] 실제 키로 확인 (User Secrets, 운영 `.env` — 설정 방법은 `docs/operations.md`)
 
 ---
@@ -941,8 +941,8 @@ AI 분석 (Backend에서 호출)
 [진행] Phase 8   자산(계좌) 관리 (계좌·이체·저금 입출금 계좌 연결·계좌 기준 총자산·자산 변화 그래프. 월말 스냅샷 대신 계산, 결정 D36)
 [ ]    Phase 9   PWA / Android
 [진행] Phase 10  투자 (결정 D31로 Phase 8 남은 일·Phase 9보다 먼저)
-[진행] Phase 11  외부 금융 API (국내 종목 검색·전일 종가·환율 자동 갱신, 결정 D37) — Backend 완료, 화면·실제 키 확인 남음
-[진행] Phase 12  AI 월간 분석 (Claude API, 집계값만·버튼으로만·사용자별 동의, 결정 D38) — Backend 완료, 화면·실제 키 확인 남음
+[진행] Phase 11  외부 금융 API (국내 종목 검색·전일 종가·환율 자동 갱신, 결정 D37) — 개발 완료, 인증키 발급 후 실제 응답 확인·배포 남음
+[진행] Phase 12  AI 월간 분석 (Claude API, 집계값만·버튼으로만·사용자별 동의, 결정 D38) — 개발 완료, Anthropic API 키로 실제 확인·배포 남음
 ```
 
 ---
