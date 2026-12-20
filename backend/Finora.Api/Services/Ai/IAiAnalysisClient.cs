@@ -3,7 +3,9 @@ using System.Text.Json;
 namespace Finora.Api.Services.Ai;
 
 // 외부 AI 호출의 경계(interface, 결정 D38).
-// AiReportService는 이 interface만 알고, 실제 Claude API를 부르는 코드는 AnthropicAiAnalysisClient 한 곳에만 둔다.
+// AiReportService는 이 interface만 알고, 실제 호출 코드는 구현 클래스에만 둔다:
+//   OllamaAiAnalysisClient(집 서버의 로컬 모델, 기본, 결정 D39) / AnthropicAiAnalysisClient(Claude API).
+//   어느 쪽을 쓸지는 설정 Ai:Provider로 고른다 (Program.cs)
 // 테스트는 이 interface의 가짜 구현(FakeAiAnalysisClient)을 DI에 끼워서 실제 API를 절대 부르지 않는다.
 // (C#의 interface = TypeScript의 interface처럼 "이런 메서드가 있다"는 약속만 적은 타입. 구현은 클래스가 한다)
 public interface IAiAnalysisClient
@@ -25,7 +27,8 @@ public enum AiClientFailure
     Busy,          // 요청 한도(429)·과부하(529) — 잠시 후 다시
     Unauthorized,  // 키가 틀림·만료 — 관리자 설정 문제
     Timeout,       // 시간 초과
-    Unavailable,   // 5xx·네트워크·그 밖의 API 오류
+    Unavailable,   // 5xx·네트워크·그 밖의 API 오류 (Claude API — 잠시 후 다시)
+    Unreachable,   // 로컬 AI 서버(Ollama)가 꺼짐·모델 없음·서버 오류 — 관리자가 서버를 봐야 한다 (결정 D39)
 }
 
 public class AiClientException(AiClientFailure failure, string message, Exception? inner = null) : Exception(message, inner)

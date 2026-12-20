@@ -138,6 +138,12 @@ const dateTimeFormatter = new Intl.DateTimeFormat('ko-KR', {
 // 날짜만 있는 'YYYY-MM-DD'와 달리 시각까지 있는 값은 new Date()로 바로 읽어도 된다 (끝의 Z = UTC라는 표시).
 // Z나 +09:00 같은 시간대 표시가 없으면 브라우저가 로컬 시각으로 읽어 9시간 어긋나므로 Z를 붙인다
 export function formatDateTime(iso: string): string {
+  return dateTimeFormatter.format(parseServerDateTime(iso))
+}
+
+// 서버 시각(UTC ISO 문자열) → Date. 시간대 표시가 없으면 Z를 붙여 UTC로 읽는다 (formatDateTime 설명 참고).
+// "몇 분째"처럼 지금 시각과 빼야 할 때 쓴다 (AiMonthlyAnalysisCard)
+export function parseServerDateTime(iso: string): Date {
   const hasZone = /(Z|[+-]\d{2}:\d{2})$/.test(iso)
-  return dateTimeFormatter.format(new Date(hasZone ? iso : `${iso}Z`))
+  return new Date(hasZone ? iso : `${iso}Z`)
 }

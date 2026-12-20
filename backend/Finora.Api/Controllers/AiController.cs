@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Finora.Api.Controllers;
 
-// AI 월간 분석 API (결정 D38). 로그인해야 호출할 수 있다 (fallback policy). 규칙은 AiReportService.
+// AI 월간 분석 API (결정 D38, D39). 로그인해야 호출할 수 있다 (fallback policy). 규칙은 AiReportService.
 [ApiController]
 [Route("api/ai")]
 public class AiController(AiReportService ai) : ControllerBase
@@ -22,7 +22,7 @@ public class AiController(AiReportService ai) : ControllerBase
     public Task<AiConsentResponse> SetConsent([FromBody] UpdateAiConsentRequest request, CancellationToken cancellationToken) =>
         ai.SetConsentAsync(request.Enabled!.Value, cancellationToken);
 
-    // GET /api/ai/reports/2026/11 — 저장된 분석. 없으면 404 (화면은 "AI 분석 만들기" 버튼을 보여준다)
+    // GET /api/ai/reports/2026/11 — 그 달의 분석 상태와 마지막 성공 결과. 없으면 404 (화면은 "AI 분석 만들기" 버튼을 보여준다)
     // {year:int}: 주소의 이 부분이 숫자일 때만 맞는다 (route constraint). 숫자가 아니면 이 주소가 아니라 404
     [HttpGet("reports/{year:int}/{month:int}")]
     public async Task<ActionResult<AiReportResponse>> GetReport(int year, int month, CancellationToken cancellationToken)
@@ -32,14 +32,17 @@ public class AiController(AiReportService ai) : ControllerBase
         return result.Value!;
     }
 
-    // POST /api/ai/reports/2026/11 — 분석 만들기(이미 있으면 다시 만들어 덮어쓴다). 본문 없음
+    // POST /api/ai/reports/2026/11 — 분석 요청(이미 있으면 다시 만들어 덮어쓴다). 본문 없음
+    // 결정 D39: 분석은 뒤에서 몇 분 동안 만들어지므로 기다리지 않고 바로 202 Accepted로 답한다.
+    //   202 Accepted = "요청을 받았고 처리는 나중에 끝난다"는 뜻의 상태 코드 (200은 "지금 끝났다").
+    //   본문은 status가 "generating"인 AiReportResponse. 화면은 GET을 몇 초마다 불러 completed/failed가 될 때까지 확인한다
     [HttpPost("reports/{year:int}/{month:int}")]
     public async Task<ActionResult<AiReportResponse>> Generate(int year, int month, CancellationToken cancellationToken)
     {
-        var result = await ai.GenerateAsync(year, month, cancellationToken);
+        var result = await ai.RequestAsync(year, month, cancellationToken);
         if (result.Errors is not null) return this.ValidationErrors(result.Errors);
         if (result.FailureStatus is { } status) return Failure(status, result.FailureCode!, result.FailureMessage!);
-        return result.Value!;
+        return Accepted(result.Value!);
     }
 
     // GET /api/ai/reports/2026/11/preview — AI에 보낼 입력 JSON 미리보기 (동의 전에도 볼 수 있다)

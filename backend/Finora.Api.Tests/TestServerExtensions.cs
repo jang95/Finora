@@ -44,15 +44,21 @@ public static class TestServerExtensions
     public static FinoraDbContext CreateDb(this WebApplicationFactory<Program> server) =>
         server.Services.CreateScope().ServiceProvider.GetRequiredService<FinoraDbContext>();
 
-    // AI 분석 키를 빈 값으로 덮는다 (결정 D38). User Secrets에 실제 키가 있어도 테스트는 절대 Claude API를 부르지 않는다.
-    // 키가 필요한 테스트는 WithAiFake로 가짜 키 + 가짜 클라이언트를 함께 넣는다
+    // AI 분석을 "설정 안 됨"으로 덮는다 (결정 D38, D39). User Secrets·appsettings에 실제 키·주소가 있어도
+    // 테스트는 절대 Claude API·Ollama를 부르지 않는다: 키와 Ollama 주소를 모두 빈 값으로.
+    // AI가 필요한 테스트는 WithAiFake로 가짜 설정 + 가짜 클라이언트를 함께 넣는다
     public static IWebHostBuilder DisableAi(this IWebHostBuilder builder) => builder
+        .UseSetting("Ai:Provider", "Ollama")
+        .UseSetting("Ai:OllamaBaseUrl", "")
         .UseSetting("Ai:AnthropicApiKey", "");
 
-    // "설정됨"으로 보이게 가짜 키를 넣고, AI 호출은 가짜 클라이언트로 바꿔 끼운다.
+    // "설정됨"으로 보이게 가짜 주소를 넣고, AI 호출은 가짜 클라이언트로 바꿔 끼운다.
+    // 주소는 .invalid(실제로 존재할 수 없는 도메인)라 혹시 가짜가 빠져도 밖으로 나가지 않는다.
     // ConfigureTestServices: Program.cs 등록이 끝난 뒤에 실행돼서, 같은 타입을 다시 등록하면 이쪽이 쓰인다
     public static IWebHostBuilder WithAiFake(this IWebHostBuilder builder, FakeAiAnalysisClient fake) => builder
-        .UseSetting("Ai:AnthropicApiKey", "test-key-not-real")
+        .UseSetting("Ai:Provider", "Ollama")
+        .UseSetting("Ai:OllamaBaseUrl", "http://ollama.invalid:11434")
+        .UseSetting("Ai:AnthropicApiKey", "")
         .ConfigureTestServices(services => services.AddSingleton<IAiAnalysisClient>(fake));
 
     // Migration 테스트용: 사용자 한 명을 처음(AddIdentity) 때부터 있던 칸만으로 넣고 Id를 돌려준다.

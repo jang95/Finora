@@ -50,6 +50,7 @@ export async function apiRequest<T>(
   }
 
   if (response.ok) {
+    // response.ok = 상태 코드가 200~299. 201 Created, 202 Accepted(aiService의 분석 요청)처럼 본문이 있는 성공은 아래 json()으로 읽는다.
     // 204 No Content는 본문이 없다. response.json()을 부르면 오류가 나므로 건너뛴다.
     if (response.status === 204) return undefined as T
     return (await response.json()) as T

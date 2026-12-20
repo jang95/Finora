@@ -299,6 +299,10 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
         {
             e.Property(x => x.ResultJson).HasColumnType("jsonb");
             e.Property(x => x.Model).HasMaxLength(64);
+            // 진행 상태를 글자로 저장 (결정 D39, AiMonthlyReport.Status 설명 참고)
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.ErrorCode).HasMaxLength(32);
+            e.Property(x => x.ErrorMessage).HasMaxLength(200);
             // 사용자·연·월당 하나만 ("다시 분석"은 덮어쓴다)
             e.HasIndex(x => new { x.UserId, x.Year, x.Month }).IsUnique();
             e.HasOne<FinoraUser>()

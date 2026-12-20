@@ -1,7 +1,7 @@
 import { ApiError, apiRequest } from '@/services/api'
 import type { AiConsent, AiReport, AiStatus } from '@/types/ai'
 
-// AI 월간 분석 API (결정 D38). 집계값만 보내고, 버튼을 누를 때만, 사용자가 동의했을 때만 분석한다.
+// AI 월간 분석 API (결정 D38, D39). 집계값만 쓰고, 버튼을 누를 때만, 사용자가 동의했을 때만 분석한다.
 
 // query key. 모두 'ai'로 시작하게 해서, 동의를 끄면 ['ai']로 시작하는 것을 한꺼번에 다시 불러올 수 있다.
 //   invalidateQueries({ queryKey: ['ai', 'reports'] })처럼 "앞부분"만 주면 그 뒤가 무엇이든(모든 달) 함께 낡은 것으로 표시된다
@@ -11,8 +11,6 @@ export const aiReportsQueryKey = ['ai', 'reports'] as const
 export const aiReportQueryKey = (year: number, month: number) => ['ai', 'reports', year, month] as const
 export const aiPreviewsQueryKey = ['ai', 'preview'] as const
 export const aiPreviewQueryKey = (year: number, month: number) => ['ai', 'preview', year, month] as const
-// 분석 만들기 mutation의 이름표. 화면을 떠났다 돌아와도 "지금 만드는 중인지"를 이 이름으로 찾는다 (AiMonthlyAnalysisCard 참고)
-export const aiGenerateMutationKey = ['ai', 'generate'] as const
 
 export async function getAiStatus(): Promise<AiStatus> {
   return apiRequest<AiStatus>('/api/ai/status')
@@ -39,7 +37,10 @@ export async function getAiReport(year: number, month: number): Promise<AiReport
   }
 }
 
-// 분석 만들기 (이미 있으면 새로 만들어 덮어쓴다). Claude API를 부르므로 수십 초 걸릴 수 있다
+// 분석 만들기 요청 (이미 있으면 새로 만들어 덮어쓴다, 결정 D39).
+// [202 Accepted] "요청은 받았고, 일은 아직 안 끝났다"는 성공 응답. 집 서버의 AI는 몇 분 걸려서 끝날 때까지 붙잡고 있으면
+//   모바일·외부 접속에서 연결이 끊길 수 있다. 그래서 서버는 일을 뒤에서 시작만 하고 곧바로 202 + 현재 상태(status 'generating')를 준다.
+//   202도 200처럼 response.ok(200~299)라서 apiRequest가 그대로 JSON 본문을 읽어 돌려준다 (204만 본문이 없다)
 export async function generateAiReport(year: number, month: number): Promise<AiReport> {
   return apiRequest<AiReport>(`/api/ai/reports/${year}/${month}`, { method: 'POST' })
 }

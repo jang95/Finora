@@ -55,9 +55,48 @@ dotnet run --project Finora.Api -- market refresh   # 지금 바로 받아서 �
 
 자동 갱신: 서버 시작 1분 뒤 + 1시간마다 확인하고, 주식은 평일 14시 이후·환율은 평일 11시 30분 이후 새 값이 있어야 할 때만 외부를 부른다. 실패해도 1시간 뒤 다시 시도한다.
 
+## 로컬 AI(Ollama) (Phase 12, 결정 D39)
+
+통계 화면의 "AI 월간 분석"은 기본으로 집 서버의 **Ollama + Gemma 4 12B**가 만든다. 무료이고 데이터가 집 밖으로 나가지 않는다.
+Claude API(아래 "AI 분석 API 키")는 설정으로 고를 수 있는 다른 선택지로 남아 있다.
+
+- 분석 1회: CPU만으로 약 3~5분 (개발 PC 기준 약 2분 46초). 화면은 "만드는 중"을 보여 주고 끝나면 저절로 바뀐다 (뒤에서 생성).
+- 메모리: 분석하는 동안 **약 8GB**를 더 쓴다. 분석은 서버 전체에서 **한 번에 하나씩** 처리한다 (다른 사람 요청은 줄을 선다).
+- Ollama API에는 로그인이 없다. 포트를 밖으로 열지 않는다 (compose.prod.yaml의 ollama 서비스에는 `ports`가 없다).
+
+### 개발 PC
+
+1. Ollama 설치 (ollama.com에서 받기) → 실행하면 `http://localhost:11434`에서 기다린다.
+2. 모델 받기 (수 GB): `ollama pull gemma4:12b`
+3. 설정 없이 기본값으로 동작한다 (`Ai:Provider` = Ollama, `Ai:OllamaBaseUrl` = `http://localhost:11434`, `Ai:OllamaModel` = `gemma4:12b`).
+   확인: 로그인 후 `GET /api/ai/status`의 `configured`가 `true`, `provider`가 `local`.
+
+### 운영 서버 (compose.prod.yaml)
+
+1. ollama 서비스까지 함께 띄운다: `docker compose -f compose.prod.yaml --profile ai up -d --build`
+2. 처음 한 번 모델 받기 (volume `ollama-models`에 남는다):
+   `docker compose -f compose.prod.yaml --profile ai exec ollama ollama pull gemma4:12b`
+3. 설정은 `.env`에서 바꿀 수 있다 (비워 두면 기본값):
+
+| `.env` | api 컨테이너 설정 | 기본값 |
+|---|---|---|
+| `AI_PROVIDER` | `Ai__Provider` | `Ollama` (`Anthropic`이면 Claude API) |
+| `AI_OLLAMA_BASE_URL` | `Ai__OllamaBaseUrl` | `http://ollama:11434` (같은 compose 안의 ollama 서비스) |
+| `AI_OLLAMA_MODEL` | `Ai__OllamaModel` | `gemma4:12b` |
+
+| 할 일 | 명령어 |
+|---|---|
+| 받아 둔 모델 보기 | `docker compose -f compose.prod.yaml --profile ai exec ollama ollama list` |
+| AI 분석 실패 로그 보기 | `docker compose -f compose.prod.yaml logs api \| grep -E "Ollama\|AI 분석"` |
+
+- 화면에 "AI 서버에 연결할 수 없습니다"가 나오면: ollama 컨테이너가 꺼져 있거나(`--profile ai`를 빼고 띄움) 모델을 받지 않은 것이다.
+  로그에 `ollama pull …`을 실행하라는 줄이 있으면 2번을 한다.
+- 서버를 다시 시작하면 만들던 분석은 "서버가 다시 시작되어 분석이 중단되었습니다"로 바뀐다. 다시 분석하면 된다.
+- 로그에는 실패 종류·개수·토큰 수만 남고, 보낸 데이터·AI 답 내용은 남지 않는다.
+
 ## AI 분석 API 키 (Phase 12, 결정 D38)
 
-통계 화면의 "AI 월간 분석"이 쓰는 Claude API 키 하나. **키 값은 이 문서·코드·커밋·채팅·사진 어디에도 남기지 않는다.**
+`AI_PROVIDER=Anthropic`으로 Claude API를 고를 때만 필요하다. 통계 화면의 "AI 월간 분석"이 쓰는 Claude API 키 하나. **키 값은 이 문서·코드·커밋·채팅·사진 어디에도 남기지 않는다.**
 키가 없어도 앱은 그대로 동작한다 (AI 분석 버튼만 보이지 않는다). 키가 있어도 각 사용자가 설정에서 동의해야 그 사람의 집계값을 보낸다.
 
 ### 발급
@@ -68,6 +107,7 @@ dotnet run --project Finora.Api -- market refresh   # 지금 바로 받아서 �
 ### 개발 PC에 설정 (User Secrets, `backend/`에서)
 
 ```bash
+dotnet user-secrets set "Ai:Provider" "Anthropic" --project Finora.Api
 dotnet user-secrets set "Ai:AnthropicApiKey" "<Claude API 키>" --project Finora.Api
 ```
 
@@ -75,7 +115,7 @@ dotnet user-secrets set "Ai:AnthropicApiKey" "<Claude API 키>" --project Finora
 
 ### 운영 노트북에 설정
 
-1. 저장소 루트의 `.env`에 `AI_ANTHROPIC_API_KEY=…` 한 줄을 채운다 (이름은 `.env.example`에 있다).
+1. 저장소 루트의 `.env`에 `AI_PROVIDER=Anthropic`과 `AI_ANTHROPIC_API_KEY=…`를 채운다 (이름은 `.env.example`에 있다).
 2. `compose.prod.yaml`이 이 값을 환경 변수 `Ai__AnthropicApiKey`로 api 컨테이너에 넘긴다.
 3. 다시 띄운다: `docker compose -f compose.prod.yaml up -d`
 

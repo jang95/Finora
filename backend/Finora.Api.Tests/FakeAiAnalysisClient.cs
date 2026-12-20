@@ -3,7 +3,7 @@ using Finora.Api.Services.Ai;
 
 namespace Finora.Api.Tests;
 
-// 테스트용 가짜 AI 클라이언트 (결정 D38). 실제 Claude API를 부르지 않고 정해 둔 답을 돌려준다.
+// 테스트용 가짜 AI 클라이언트 (결정 D38, D39). 실제 Ollama·Claude API를 부르지 않고 정해 둔 답을 돌려준다.
 // 받은 입력(UserContents)을 모아 두어서 "무엇을 보냈는지"를 테스트가 확인할 수 있다
 public class FakeAiAnalysisClient : IAiAnalysisClient
 {
@@ -23,7 +23,7 @@ public class FakeAiAnalysisClient : IAiAnalysisClient
     {
         lock (UserContents) UserContents.Add(userContent);
         Started.TrySetResult();
-        if (Hold is not null) await Hold.Task;
+        if (Hold is not null) await Hold.Task.WaitAsync(cancellationToken);
         return Respond();
     }
 

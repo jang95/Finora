@@ -28,7 +28,7 @@ public sealed class AnthropicAiAnalysisClient : IAiAnalysisClient
 
     // 한 번 시도의 제한 시간과 SDK 재시도 횟수.
     // SDK는 시간 초과·429·5xx를 재시도하고, 시도마다 비용이 들 수 있어 재시도는 1번(최대 2번 시도)만 둔다.
-    // 4분 × 2번 = 8분 + 대기 → AiReportService.GenerateTimeout(10분)이 이보다 길어야 SDK가 먼저 끝난다
+    // 4분 × 2번 = 8분 + 대기 → 분석 제한 시간(Ai:GenerateTimeoutMinutes, 기본 15분)이 이보다 길어야 SDK가 먼저 끝난다
     public static readonly TimeSpan AttemptTimeout = TimeSpan.FromMinutes(4);
     public const int DefaultMaxRetries = 1;
 

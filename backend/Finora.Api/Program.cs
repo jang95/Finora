@@ -59,14 +59,28 @@ builder.Services.AddScoped<SavingService>();
 builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<StockService>();
 builder.Services.AddScoped<DashboardLayoutService>();
-// AI 월간 분석 (결정 D38) ----------------------------------------------------------------
-// 키는 Options(Ai:AnthropicApiKey)에서만 읽는다. 없으면 AI 분석만 꺼진다 (AiOptions 설명 참고)
+// AI 월간 분석 (결정 D38, D39) -----------------------------------------------------------
+// 설정은 Options("Ai")에서만 읽는다. 고른 공급자의 설정이 없으면 AI 분석만 꺼진다 (AiOptions 설명 참고)
 builder.Services.Configure<AiOptions>(builder.Configuration.GetSection(AiOptions.SectionName));
-// SDK 클라이언트는 앱 전체에서 하나 (AnthropicAiAnalysisClient 설명 참고). interface로 등록해서 테스트가 가짜로 바꿔 끼운다
-builder.Services.AddSingleton<IAiAnalysisClient, AnthropicAiAnalysisClient>();
-builder.Services.AddSingleton<AiGenerationGate>();
+// 로컬 Ollama 클라이언트 (typed HttpClient). 기본 제한 시간 100초를 끈다 — 분석 제한 시간은 AiReportService가 토큰으로 정한다
+builder.Services.AddHttpClient<OllamaAiAnalysisClient>(client =>
+{
+    client.Timeout = Timeout.InfiniteTimeSpan;
+    client.MaxResponseContentBufferSize = 5 * 1024 * 1024;
+});
+// Claude SDK 클라이언트는 앱 전체에서 하나 (AnthropicAiAnalysisClient 설명 참고)
+builder.Services.AddSingleton<AnthropicAiAnalysisClient>();
+// IAiAnalysisClient = 설정 Ai:Provider가 고른 구현. 람다(sp => ...)로 등록하면 실제로 필요할 때 그 자리에서 고른다
+//   → Provider가 Ollama면 Anthropic 클라이언트는 만들어지지도 않는다. interface로 받으므로 테스트는 가짜로 바꿔 끼운다
+builder.Services.AddScoped<IAiAnalysisClient>(sp =>
+    sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiOptions>>().Value.UsesAnthropic
+        ? sp.GetRequiredService<AnthropicAiAnalysisClient>()
+        : sp.GetRequiredService<OllamaAiAnalysisClient>());
 builder.Services.AddScoped<AiInputBuilder>();
 builder.Services.AddScoped<AiReportService>();
+// 뒤에서 분석 만들기 (결정 D39): 대기열(앱 전체에 하나) + 하나씩 처리하는 작업자 (AiGenerationWorker 설명 참고)
+builder.Services.AddSingleton<AiGenerationQueue>();
+builder.Services.AddHostedService<AiGenerationWorker>();
 // "지금 시각"을 알려주는 시계. 실제 서버는 진짜 시계, 테스트는 고정된 시각으로 바꿔 끼운다. (KoreaTime 참고)
 // AddSingleton: 앱 전체에서 하나만 만들어 같이 쓴다 (AddScoped는 요청마다 새로 만든다)
 builder.Services.AddSingleton(TimeProvider.System);

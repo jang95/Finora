@@ -547,7 +547,7 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
         Assert.True(historyA[2].GetProperty("totalAssets").GetDecimal() > 500000m);
     }
 
-    // AI 월간 분석 (결정 D38): 남의 분석은 볼 수 없고, 내가 만들거나 동의를 끄면 내 것만 바뀐다.
+    // AI 월간 분석 (결정 D38, D39): 남의 분석은 볼 수 없고, 내가 만들거나 동의를 끄면 내 것만 바뀐다.
     // 주소에 UserId가 없고 연·월만 있으므로, 같은 달을 두 사용자가 각각 갖는다
     [Fact]
     public async Task AiReports_EachUserSeesAndChangesOnlyOwn()
@@ -560,14 +560,17 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
             (await client.PutAsJsonAsync("/api/ai/consent", new { enabled = true })).EnsureSuccessStatusCode();
 
         fake.Respond = () => FakeAiAnalysisClient.Completion(FakeAiAnalysisClient.ValidJson("A의 분석"));
-        Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/api/ai/reports/2026/11", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await clientA.PostAsync("/api/ai/reports/2026/11", null)).StatusCode);
+        await WaitAiDoneAsync(clientA);
 
         // B는 A가 만든 같은 달 분석을 볼 수 없다
         Assert.Equal(HttpStatusCode.NotFound, (await clientB.GetAsync("/api/ai/reports/2026/11")).StatusCode);
 
         // B가 같은 달을 만들어도 A의 것을 덮어쓰지 않는다
         fake.Respond = () => FakeAiAnalysisClient.Completion(FakeAiAnalysisClient.ValidJson("B의 분석"));
-        Assert.Equal(HttpStatusCode.OK, (await clientB.PostAsync("/api/ai/reports/2026/11", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await clientB.PostAsync("/api/ai/reports/2026/11", null)).StatusCode);
+        await WaitAiDoneAsync(clientB);
+        Assert.Equal("B의 분석", (await clientB.GetFromJsonAsync<JsonElement>("/api/ai/reports/2026/11")).GetProperty("report").GetProperty("summary").GetString());
         var reportA = await clientA.GetFromJsonAsync<JsonElement>("/api/ai/reports/2026/11");
         Assert.Equal("A의 분석", reportA.GetProperty("report").GetProperty("summary").GetString());
 
@@ -580,6 +583,17 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
     }
 
     // ---- 테스트 도우미 ----
+
+    // AI 분석은 뒤에서 만들어진다 (결정 D39) → 상태가 generating이 아닐 때까지 GET으로 확인 (최대 30초)
+    private static async Task WaitAiDoneAsync(HttpClient client)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while ((await client.GetFromJsonAsync<JsonElement>("/api/ai/reports/2026/11")).GetProperty("status").GetString() == "generating")
+        {
+            Assert.True(DateTime.UtcNow < deadline, "AI 분석이 30초 안에 끝나지 않았습니다.");
+            await Task.Delay(50);
+        }
+    }
 
     // 자유저금 하나를 만들고 Id를 돌려준다 (가짜 데이터)
     private static async Task<int> CreateFreeSavingAsync(HttpClient client)

@@ -28,7 +28,7 @@ import {
 import { formatDateTime } from '@/utils/format'
 import { addMonths, getThisMonth } from '@/utils/yearMonth'
 
-// 설정 화면 "AI 분석" 카드 (결정 D38): 무엇을 어디로 보내는지 설명 + 보내는 데이터 미리보기 + 사용 동의 스위치.
+// 설정 화면 "AI 분석" 카드 (결정 D38, D39): 무엇을 어느 AI에 넘기는지 설명 + 넘기는 데이터 미리보기 + 사용 동의 스위치.
 // 동의는 사용자마다 따로다 (가족 중 한 명이 켜도 다른 사람 데이터는 나가지 않는다).
 function AiSettingsCard() {
   const queryClient = useQueryClient()
@@ -84,18 +84,29 @@ function AiSettingsCard() {
       description="통계 화면에서 한 달 가계부를 AI가 요약하고 의견을 줍니다."
     >
       <div className="flex flex-col gap-4">
-        {/* 무엇을 어디로 보내는지. 동의하기 전에 읽어야 하는 내용이라 짧은 목록으로 또렷하게 */}
+        {/* 무엇을 어디로 넘기는지. 동의하기 전에 읽어야 하는 내용이라 짧은 목록으로 또렷하게.
+            어느 AI가 분석하는지(provider, 결정 D39)에 따라 "밖으로 나가는지"가 달라서 첫 줄을 나눈다.
+            상태를 불러오는 동안에는 틀린 안내를 잠깐이라도 보여주지 않도록 중립 문구를 같은 자리에 둔다 (나중에 줄이 끼어들며 밀리지 않게) */}
         <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground">
-          <li>
-            분석 버튼을 누를 때만 <span className="font-medium text-foreground">Anthropic의 Claude API</span>로 데이터를 보냅니다.
-          </li>
-          <li>보내는 것: 월별 수입·지출 합계, 카테고리(대분류)별 지출 합계, 자산 합계 같은 집계값만</li>
-          <li>보내지 않는 것: 거래 메모, 개별 거래, 계좌·종목·저금·금융기관 이름</li>
+          {statusQuery.isPending && <li>분석하는 AI를 확인하는 중...</li>}
+          {status?.provider === 'local' && (
+            <li>
+              분석은 <span className="font-medium text-foreground">Finora 서버 안에서 돌아가는 AI(Gemma)</span>가 합니다.
+              데이터가 이 서버 밖으로 나가지 않습니다.
+            </li>
+          )}
+          {status?.provider === 'anthropic' && (
+            <li>
+              분석 버튼을 누를 때만 <span className="font-medium text-foreground">Anthropic의 Claude API</span>로 데이터를 보냅니다.
+            </li>
+          )}
+          <li>AI에 넘기는 것: 월별 수입·지출 합계, 카테고리(대분류)별 지출 합계, 자산 합계 같은 집계값만</li>
+          <li>넘기지 않는 것: 거래 메모, 개별 거래, 계좌·종목·저금·금융기관 이름</li>
           <li>분석 결과는 이 서버에만 저장되고, 동의를 끄면 저장된 분석이 모두 삭제됩니다.</li>
         </ul>
 
-        {/* 관리자가 API 키를 넣지 않은 서버. 동의는 미리 켜 둘 수 있게 막지 않는다
-            (동의 자체로는 아무것도 보내지 않고, 키가 설정되면 바로 쓸 수 있다) */}
+        {/* 관리자가 AI를 설정하지 않은 서버(API 키·AI 서버 주소 없음). 동의는 미리 켜 둘 수 있게 막지 않는다
+            (동의 자체로는 아무것도 보내지 않고, 설정되면 바로 쓸 수 있다) */}
         {status !== undefined && !status.configured && (
           <p className="rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">
             관리자가 아직 이 서버에 AI 분석을 설정하지 않아 지금은 분석을 만들 수 없습니다. 동의는 미리 해 둘 수 있습니다.
@@ -129,7 +140,7 @@ function AiSettingsCard() {
           </div>
           <Button type="button" variant="outline" onClick={() => setIsPreviewOpen(true)}>
             <FileSearch />
-            보내는 데이터 미리보기
+            AI에 넘기는 데이터 미리보기
           </Button>
         </div>
 
@@ -140,7 +151,7 @@ function AiSettingsCard() {
         )}
       </div>
 
-      <AiPreviewDialog open={isPreviewOpen} onOpenChange={setIsPreviewOpen} target={previewTarget} />
+      <AiPreviewDialog open={isPreviewOpen} onOpenChange={setIsPreviewOpen} target={previewTarget} provider={status?.provider} />
 
       {/* 동의 끄기 확인 창. AlertDialog 설명은 TransactionFormDialog 참고.
           여기서는 Trigger 버튼 대신 open/onOpenChange로 직접 연다 (스위치를 끄려는 순간 열어야 해서).

@@ -18,7 +18,7 @@ ASP.NET Core Web API (.NET 10) + EF Core + PostgreSQL. 구조는 `docs/developme
 - DB 적용: `dotnet ef database update --project Finora.Api`
 - 초대코드 발급: `dotnet run --project Finora.Api -- invite create` (결정 D14. 출력된 코드는 어디에도 기록하지 않는다)
 - 시세 수동 갱신: `dotnet run --project Finora.Api -- market refresh` (결정 D37. 키는 User Secrets `MarketData:*`, 설정 방법은 `docs/operations.md`)
-- AI 분석 키: User Secrets `Ai:AnthropicApiKey` (결정 D38, 설정 방법은 `docs/operations.md`). 테스트는 실제 API를 부르지 않는다 — `WithAiFake`로 `FakeAiAnalysisClient`를 끼운다
+- AI 분석: 기본은 로컬 Ollama(`Ai:Provider`/`Ai:OllamaBaseUrl`/`Ai:OllamaModel`, 결정 D39), Claude는 `Ai:Provider=Anthropic` + User Secrets `Ai:AnthropicApiKey` (결정 D38). 설정 방법은 `docs/operations.md`. 분석은 `AiGenerationWorker`가 뒤에서 만든다. 테스트는 실제 Ollama·API를 부르지 않는다 — `WithAiFake`로 `FakeAiAnalysisClient`를 끼운다
 
 ## 규칙
 

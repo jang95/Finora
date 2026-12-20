@@ -14,4 +14,8 @@ public static class KoreaTime
 
     // 한국의 지금 날짜·시각 (Kind 없음). "평일 14시 이후인가"처럼 시각까지 볼 때 쓴다
     public static DateTime Now(TimeProvider time) => TimeZoneInfo.ConvertTime(time.GetUtcNow(), Zone).DateTime;
+
+    // UTC 시각 → 그 순간의 한국 날짜 (예: AI 분석을 요청한 날이 한국 날짜로 며칠이었나, 결정 D39)
+    public static DateOnly DateOf(DateTime utc) =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)), Zone).DateTime);
 }
