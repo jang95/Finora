@@ -1,7 +1,8 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using Finora.Api.Data;
 using Finora.Api.Data.Entities;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -39,4 +40,10 @@ public static class TestServerExtensions
     // 로그인한 요청이 아니므로 Global Query Filter 때문에 사용자 소유 데이터는 보이지 않는다. 필요하면 IgnoreQueryFilters()를 쓴다.
     public static FinoraDbContext CreateDb(this WebApplicationFactory<Program> server) =>
         server.Services.CreateScope().ServiceProvider.GetRequiredService<FinoraDbContext>();
+
+    // 시세 API 설정을 "꺼짐"으로 덮는다. 테스트 서버가 실제 외부 API를 부르지 않게 한다 (결정 D37)
+    public static IWebHostBuilder DisableMarketData(this IWebHostBuilder builder) => builder
+        .UseSetting("MarketData:RefreshEnabled", "false")
+        .UseSetting("MarketData:DataGoKrServiceKey", "")
+        .UseSetting("MarketData:KoreaEximAuthKey", "");
 }

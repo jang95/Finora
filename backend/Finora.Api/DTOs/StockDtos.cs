@@ -9,6 +9,9 @@ namespace Finora.Api.DTOs;
 // - FeeRate / SellTaxRate: 추정 매도 비용 비율(%). 비우면 등록은 기본값, 수정은 지금 값 그대로
 // - Currency: 거래 통화 (KRW, USD ...). 비우면 KRW. 거래가 생긴 뒤에는 바꿀 수 없다
 // - CurrentExchangeRate: 외화 종목의 지금 환율 (1 외화 = ? 원). 원화 종목은 쓰지 않는다
+// - PriceSource: Manual(직접 입력) / Auto(공용 시세, 결정 D37). 비우면 등록은 Manual, 수정은 지금 값 유지.
+//   Auto면 원화 종목은 CurrentPrice를, 외화 종목은 CurrentExchangeRate를 무시하고 저장된 값을 그대로 둔다 (자동 값이 대신 쓰인다).
+//   원화 종목의 Auto는 Symbol이 공용 종목 목록(GET /api/securities)에 있어야 한다
 // int?·decimal?에 ?를 붙인 이유는 SaveAccountRequest 설명 참고
 public record SaveStockRequest(
     [Required(ErrorMessage = "증권 계좌를 선택하세요.")]
@@ -24,7 +27,9 @@ public record SaveStockRequest(
     // 앞뒤 공백(" usd ")은 StockService가 정리한 뒤 허용 목록으로 검사한다. 여기서는 터무니없이 긴 값만 막는다
     [MaxLength(10, ErrorMessage = "통화가 올바르지 않습니다.")]
     string? Currency = null,
-    decimal? CurrentExchangeRate = null);
+    decimal? CurrentExchangeRate = null,
+    [EnumDataType(typeof(PriceSource), ErrorMessage = "가격 출처가 올바르지 않습니다.")]
+    PriceSource? PriceSource = null);
 
 // 종목 + 계산 결과 (StockCalculator, 결정 D31). 금액은 모두 Backend가 계산한 값이다
 // 현재가가 없으면(외화 종목은 현재 환율까지 없으면) MarketValue·UnrealizedProfit·ReturnRate는 null
@@ -32,6 +37,12 @@ public record SaveStockRequest(
 // 외화 종목만 (원화 종목은 null):
 // - AverageExchangeRate: 매입환율 = 원화 매입금액 ÷ 외화 매입금액 (보유분을 평균 몇 원에 샀는지)
 // - NativeUnrealizedProfit / NativeReturnRate: 외화 기준 평가손익·수익률 (환율 변화를 뺀 주가만의 손익)
+// 자동 시세 (결정 D37):
+// - PriceSource: 저장된 설정 (Manual / Auto)
+// - PriceDate: 원화 종목의 CurrentPrice가 공용 시세(전일 종가)일 때 그 기준일. 직접 입력이면 null
+//   (이때 PriceUpdatedAt은 서버가 시세를 받아 저장한 시각)
+// - ExchangeRateDate: 외화 종목의 CurrentExchangeRate가 공용 환율일 때 그 고시일. 직접 입력이면 null
+// Auto인데 공용 값이 아직 없으면(키 없음 등) 직접 입력해 둔 값을 쓰고 PriceDate·ExchangeRateDate는 null이다
 public record StockResponse(
     int Id,
     int AccountId,
@@ -54,7 +65,10 @@ public record StockResponse(
     decimal? CurrentExchangeRate = null,
     decimal? AverageExchangeRate = null,
     decimal? NativeUnrealizedProfit = null,
-    decimal? NativeReturnRate = null);
+    decimal? NativeReturnRate = null,
+    PriceSource PriceSource = PriceSource.Manual,
+    DateOnly? PriceDate = null,
+    DateOnly? ExchangeRateDate = null);
 
 // 매수/매도/배당 등록·수정 요청 (POST/PUT /api/stocks/{id}/trades, 결정 D31)
 // - 매수·매도: Quantity(수량), Price(주당 단가) 필수. Amount는 쓰지 않는다

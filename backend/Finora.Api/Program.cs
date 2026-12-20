@@ -9,6 +9,7 @@ using Finora.Api.Data;
 using Finora.Api.Data.Entities;
 using Finora.Api.Middleware;
 using Finora.Api.Services;
+using Finora.Api.Services.MarketData;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -60,6 +61,21 @@ builder.Services.AddScoped<DashboardLayoutService>();
 // "지금 시각"을 알려주는 시계. 실제 서버는 진짜 시계, 테스트는 고정된 시각으로 바꿔 끼운다. (KoreaTime 참고)
 // AddSingleton: 앱 전체에서 하나만 만들어 같이 쓴다 (AddScoped는 요청마다 새로 만든다)
 builder.Services.AddSingleton(TimeProvider.System);
+
+// 외부 시세 API (결정 D37) ---------------------------------------------------------------
+// Options 패턴: 설정의 "MarketData" 묶음을 MarketDataOptions 클래스로 읽는다 (MarketDataOptions 설명 참고).
+// 인증키는 User Secrets(개발)·환경 변수(운영)에만 둔다. 없으면 자동 갱신을 건너뛴다
+builder.Services.Configure<MarketDataOptions>(builder.Configuration.GetSection(MarketDataOptions.SectionName));
+// AddHttpClient<T>: IHttpClientFactory를 통해 T 전용 HttpClient를 만들어 생성자에 넣어 준다 (typed HttpClient, DataGoKrClient 설명 참고).
+// 외부 서버가 응답하지 않을 때 무한정 기다리지 않게 30초에서 끊는다.
+// 인증키가 요청 주소(쿼리)에 들어가므로, 요청 주소를 남기는 HttpClient 기본 로그는 appsettings.json에서 Warning으로 낮춰 두었다
+// ("System.Net.Http.HttpClient": "Warning" — 요청마다 찍히는 Information 로그를 끈다)
+builder.Services.AddHttpClient<DataGoKrClient>(client => client.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddHttpClient<KoreaEximClient>(client => client.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddScoped<MarketDataRefresher>();
+builder.Services.AddScoped<MarketDataService>();
+// AddHostedService: 앱이 켜져 있는 동안 뒤에서 도는 작업(BackgroundService)을 등록한다 — 1시간마다 시세 갱신 확인
+builder.Services.AddHostedService<MarketDataRefreshService>();
 
 // 현재 사용자 (FinoraDbContext의 Global Query Filter가 사용). HttpContextAccessor가 있어야 요청 정보를 읽을 수 있다.
 builder.Services.AddHttpContextAccessor();
@@ -172,6 +188,12 @@ var app = builder.Build();
 if (args is ["invite", ..])
 {
     Environment.ExitCode = await InviteCommand.RunAsync(app.Services, args);
+    return;
+}
+// "dotnet run --project Finora.Api -- market refresh" — 시세를 지금 받아 저장한다 (결정 D37, MarketCommand 참고)
+if (args is ["market", ..])
+{
+    Environment.ExitCode = await MarketCommand.RunAsync(app.Services, args);
     return;
 }
 // "dotnet Finora.Api.dll migrate" — DB 구조(Migration) 적용 후 끝낸다. 운영 배포에서 쓴다 (MigrateCommand 참고)

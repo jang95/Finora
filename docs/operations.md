@@ -16,6 +16,45 @@
 
 배포하면 `migrate`가 DB 구조를 먼저 적용하고, 성공해야 `api`가 시작된다. 로그인 Cookie 키는 volume에 있어서 배포해도 로그아웃되지 않는다.
 
+## 시세 API 인증키 (Phase 11, 결정 D37)
+
+국내 종목 검색·전일 종가·환율 자동 갱신에 쓰는 인증키 두 개. **키 값은 이 문서·코드·커밋·채팅·사진 어디에도 남기지 않는다.**
+키가 없어도 앱은 그대로 동작한다 (자동 갱신만 건너뛰고, 현재가·환율은 직접 입력).
+
+### 발급
+
+1. 공공데이터포털(data.go.kr) 로그인 → 아래 **두 서비스**를 각각 "활용신청" (개발계정, 자동 승인). 두 서비스는 같은 "일반 인증키"를 쓴다.
+   - 금융위원회_주식시세정보 (`GetStockSecuritiesInfoService_V3`)
+   - 금융위원회_증권상품시세정보 (`GetSecuritiesProductInfoService_V3`, ETF)
+   - 마이페이지의 일반 인증키 중 **Decoding** 키를 쓴다. (Encoding 키를 넣어도 동작은 한다)
+   - 승인 직후 1~2시간은 "등록되지 않은 키" 오류(HTTP 403)가 날 수 있다. 잠시 뒤 다시 확인한다.
+2. 한국수출입은행 Open API(oapi.koreaexim.go.kr) → "현재환율" 인증키 발급.
+
+### 개발 PC에 설정 (User Secrets, `backend/`에서)
+
+```bash
+dotnet user-secrets set "MarketData:DataGoKrServiceKey" "<공공데이터포털 키>" --project Finora.Api
+dotnet user-secrets set "MarketData:KoreaEximAuthKey" "<수출입은행 키>" --project Finora.Api
+dotnet run --project Finora.Api -- market refresh   # 지금 바로 받아서 저장 (결과 줄만 출력, 키는 출력하지 않는다)
+```
+
+### 운영 노트북에 설정
+
+1. 저장소 루트의 `.env`(Git에 올라가지 않음)에 두 줄을 채운다. 이름은 `.env.example`에 있다.
+   ```bash
+   nano .env    # MARKETDATA_DATAGOKR_SERVICE_KEY=…, MARKETDATA_KOREAEXIM_AUTH_KEY=…
+   ```
+2. `compose.prod.yaml`이 이 값을 환경 변수 `MarketData__DataGoKrServiceKey`, `MarketData__KoreaEximAuthKey`로 api 컨테이너에 넘긴다 (`__` = 설정의 `:`).
+3. 다시 띄운다: `docker compose -f compose.prod.yaml up -d`
+4. 바로 받기: `docker compose -f compose.prod.yaml run --rm api market refresh`
+
+| 할 일 | 명령어 |
+|---|---|
+| 시세 지금 받기 | `docker compose -f compose.prod.yaml run --rm api market refresh` |
+| 자동 갱신 로그 보기 | `docker compose -f compose.prod.yaml logs api \| grep 시세` |
+
+자동 갱신: 서버 시작 1분 뒤 + 1시간마다 확인하고, 주식은 평일 14시 이후·환율은 평일 11시 30분 이후 새 값이 있어야 할 때만 외부를 부른다. 실패해도 1시간 뒤 다시 시도한다.
+
 ## 백업
 
 - `scripts/backup.sh`: DB를 `~/finora-backups`에 저장(14일치 보관)하고, `RCLONE_REMOTE`가 있으면 클라우드에 **암호화해서** 복사한다(30일치 보관).

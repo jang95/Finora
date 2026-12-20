@@ -17,6 +17,7 @@ ASP.NET Core Web API (.NET 10) + EF Core + PostgreSQL. 구조는 `docs/developme
 - Migration 추가: `dotnet ef migrations add <Name> --project Finora.Api --output-dir Data/Migrations`
 - DB 적용: `dotnet ef database update --project Finora.Api`
 - 초대코드 발급: `dotnet run --project Finora.Api -- invite create` (결정 D14. 출력된 코드는 어디에도 기록하지 않는다)
+- 시세 수동 갱신: `dotnet run --project Finora.Api -- market refresh` (결정 D37. 키는 User Secrets `MarketData:*`, 설정 방법은 `docs/operations.md`)
 
 ## 규칙
 

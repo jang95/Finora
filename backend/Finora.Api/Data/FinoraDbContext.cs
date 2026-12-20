@@ -23,6 +23,9 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
     public DbSet<Stock> Stocks => Set<Stock>();
     public DbSet<StockTrade> StockTrades => Set<StockTrade>();
     public DbSet<DashboardLayout> DashboardLayouts => Set<DashboardLayout>();
+    // 공용 시세 테이블 (결정 D37). 사용자 소유가 아니라 Global Query Filter가 없다
+    public DbSet<Security> Securities => Set<Security>();
+    public DbSet<ExchangeRate> ExchangeRates => Set<ExchangeRate>();
 
     // Global Query Filter에서 쓰는 현재 사용자 Id.
     // DbContext의 속성으로 두어야 EF Core가 쿼리를 실행할 때마다 그 시점의 값을 읽는다. (모델은 한 번만 만들어지고 재사용되므로)
@@ -201,6 +204,8 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
             // numeric(6,4): 0.0150%처럼 소수 넷째 자리까지 (최대 99.9999)
             e.Property(x => x.FeeRate).HasPrecision(6, 4);
             e.Property(x => x.SellTaxRate).HasPrecision(6, 4);
+            // 기존 종목도 Migration이 "Manual"로 채운다 (Currency의 HasDefaultValue와 같은 이유)
+            e.Property(x => x.PriceSource).HasConversion<string>().HasMaxLength(16).HasDefaultValue(PriceSource.Manual);
             // 같은 증권 계좌 안에서 종목 이름은 하나만 (다른 계좌에는 같은 종목이 또 있을 수 있다)
             e.HasIndex(x => new { x.UserId, x.AccountId, x.Name }).IsUnique();
             e.HasOne<FinoraUser>()
@@ -248,6 +253,28 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
                 .OnDelete(DeleteBehavior.SetNull);
 
             e.HasQueryFilter(x => x.UserId == CurrentUserId);
+        });
+
+        // 공용 종목·전일 종가 (결정 D37). UserId·HasQueryFilter가 없다: 모든 사용자가 같은 행을 읽는다.
+        // 사용자 API는 읽기만 하고, 쓰기는 서버의 자동 갱신(MarketDataRefresher)만 한다
+        modelBuilder.Entity<Security>(e =>
+        {
+            e.Property(x => x.Code).HasMaxLength(6);
+            e.Property(x => x.Isin).HasMaxLength(12);
+            e.Property(x => x.Name).HasMaxLength(100);
+            e.Property(x => x.Market).HasMaxLength(16);
+            e.Property(x => x.ClosePrice).HasPrecision(18, 2);
+            // 갱신할 때 종목코드로 찾아 고친다(upsert) → 같은 코드는 한 줄만
+            e.HasIndex(x => x.Code).IsUnique();
+        });
+
+        // 공용 날짜별 환율 (결정 D37). 통화·날짜마다 한 줄
+        modelBuilder.Entity<ExchangeRate>(e =>
+        {
+            e.Property(x => x.Currency).HasMaxLength(3);
+            // numeric(18,6): 엔화(100엔 고시)를 1엔으로 나눈 값도 잘리지 않게 소수 여섯째 자리까지
+            e.Property(x => x.Rate).HasPrecision(18, 6);
+            e.HasIndex(x => new { x.Currency, x.RateDate }).IsUnique();
         });
 
         // 위젯 배치 (결정 D27)

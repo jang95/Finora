@@ -501,6 +501,31 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task Stocks_OtherUserCannotChangePriceSource()
+    {
+        // 공용 종목(가짜)은 모두가 읽지만, 그 종목을 가리키는 사용자 종목의 가격 출처는 주인만 바꾼다 (결정 D37)
+        await using (var db = _server.CreateDb())
+        {
+            db.Securities.Add(new Security { Code = "940001", Name = "가짜분리전자", Market = "KOSPI", ClosePrice = 10_000m, PriceDate = new DateOnly(2026, 12, 18), UpdatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        var accountBody = new { name = "증권 계좌", type = "Brokerage", openingBalance = 0, openingDate = "2026-01-01" };
+        var accountA = (await (await clientA.PostAsJsonAsync("/api/accounts", accountBody)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var autoBody = new { accountId = accountA, name = "가짜분리전자", symbol = "940001", priceSource = "Auto" };
+        var stockA = (await (await clientA.PostAsJsonAsync("/api/stocks", autoBody)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+
+        var manualBody = new { accountId = accountA, name = "가짜분리전자", symbol = "940001", currentPrice = 1, priceSource = "Manual" };
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PutAsJsonAsync($"/api/stocks/{stockA}", manualBody)).StatusCode);
+
+        var stock = Assert.Single((await clientA.GetFromJsonAsync<List<JsonElement>>("/api/stocks"))!);
+        Assert.Equal(("Auto", 10_000m), (stock.GetProperty("priceSource").GetString(), stock.GetProperty("currentPrice").GetDecimal()));
+        // B도 공용 종목 검색은 할 수 있다 (사용자 데이터가 아니다)
+        Assert.Single((await clientB.GetFromJsonAsync<List<JsonElement>>("/api/securities?q=940001"))!);
+    }
+
+    [Fact]
     public async Task AssetHistory_CountsOnlyOwnAccountsSavingsAndStocks()
     {
         var clientA = await RegisterAndLoginAsync();

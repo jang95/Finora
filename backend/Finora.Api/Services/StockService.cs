@@ -2,6 +2,7 @@ using Finora.Api.Auth;
 using Finora.Api.Data;
 using Finora.Api.Data.Entities;
 using Finora.Api.DTOs;
+using Finora.Api.Services.MarketData;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -9,7 +10,8 @@ namespace Finora.Api.Services;
 
 // 주식 종목 등록·수정·삭제, 매수/매도/배당 기록, 계산 결과 조회 (결정 D31).
 // db.Stocks·db.StockTrades·db.Accounts는 Global Query Filter로 항상 "현재 사용자 것"만 보인다 → 다른 사람의 Id는 404나 입력 오류가 된다.
-public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvider time)
+// marketData: 자동 시세(공용 종가·환율, 결정 D37)를 읽는다
+public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvider time, MarketDataService marketData)
 {
     // 등록할 때 비율을 비우면 쓰는 기본값(%): 키움 잔고 화면의 수수료율, 2026년 매도 세금(증권거래세 + 농어촌특별세)
     public const decimal DefaultFeeRate = 0.015m;
@@ -44,8 +46,10 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         // 거래를 종목마다 따로 조회하지 않고 한 번에 가져와 C#에서 종목별로 나눈다 (쿼리 1번)
         // ToLookup: 키(StockId) → 그 키의 목록. 거래가 없는 종목은 빈 목록이 나온다 (Dictionary와 달리 없는 키도 오류가 아니다)
         var trades = (await db.StockTrades.AsNoTracking().ToListAsync(cancellationToken)).ToLookup(t => t.StockId);
+        // 자동 시세도 종목마다 따로 읽지 않고 한 번에 가져온다
+        var quotes = await LoadQuotesAsync(stocks, cancellationToken);
 
-        return stocks.Select(s => ToResponse(s, trades[s.Id])).ToList();
+        return stocks.Select(s => ToResponse(s, trades[s.Id], quotes)).ToList();
     }
 
     // 투자 화면 합계. 종목별 계산(GetAllAsync)을 그대로 더한다 → 종목 목록과 합계가 어긋나지 않는다
@@ -437,43 +441,80 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         t.TransactionId, t.Transaction?.CategoryId, t.Transaction?.Category?.Name, t.ExchangeRate);
 
 
+    // 자동 시세를 쓰는 종목에 필요한 공용 시세를 한 번에 읽는다 (종목코드 목록 + 환율이 필요한지)
+    private async Task<MarketQuotes> LoadQuotesAsync(IReadOnlyCollection<Stock> stocks, CancellationToken cancellationToken)
+    {
+        var auto = stocks.Where(s => s.PriceSource == PriceSource.Auto).ToList();
+        if (auto.Count == 0) return MarketQuotes.Empty;
+        var codes = auto.Where(s => IsKrw(s.Currency) && s.Symbol is not null).Select(s => NormalizeCode(s.Symbol!)).Distinct().ToList();
+        return await marketData.GetQuotesAsync(codes, needRates: auto.Any(s => !IsKrw(s.Currency)), cancellationToken);
+    }
+
+    // 계산에 쓸 현재가·환율 (결정 D37). 직접 입력/자동 시세를 고르는 곳은 여기 한 곳뿐이다 → 목록·상세·합계·총자산이 같은 값을 쓴다
+    // 자동인데 공용 값이 없으면 직접 입력해 둔 값을 쓴다
+    private record PriceInfo(decimal? Price, DateTime? PriceUpdatedAt, DateOnly? PriceDate, decimal? ExchangeRate, DateOnly? ExchangeRateDate);
+
+    private static PriceInfo EffectivePrice(Stock stock, MarketQuotes quotes)
+    {
+        var manual = new PriceInfo(stock.CurrentPrice, stock.PriceUpdatedAt, null, stock.CurrentExchangeRate, null);
+        if (stock.PriceSource != PriceSource.Auto) return manual;
+
+        if (IsKrw(stock.Currency))
+        {
+            // 원화 종목: 현재가 = 공용 전일 종가. "언제 값인지"는 종가 기준일(PriceDate)과 서버가 받은 시각
+            return stock.Symbol is not null && quotes.Securities.TryGetValue(NormalizeCode(stock.Symbol), out var security)
+                ? manual with { Price = security.ClosePrice, PriceUpdatedAt = security.UpdatedAt, PriceDate = security.PriceDate }
+                : manual;
+        }
+        // 외화 종목: 현재가는 직접 입력, 지금 환율 = 공용 최근 환율
+        return quotes.Rates.TryGetValue(stock.Currency, out var rate)
+            ? manual with { ExchangeRate = rate.Rate, ExchangeRateDate = rate.RateDate }
+            : manual;
+    }
+
+    // 종목코드 비교용: 앞뒤 공백 제거 + 대문자 (공용 목록의 Code와 같은 모양)
+    private static string NormalizeCode(string symbol) => symbol.Trim().ToUpperInvariant();
+
     // 종목 + 그 거래 → 응답. 보유수량·손익은 저장하지 않고 여기서 매번 계산한다 (결정 D31)
-    private static StockResponse ToResponse(Stock stock, IEnumerable<StockTrade> trades)
+    private static StockResponse ToResponse(Stock stock, IEnumerable<StockTrade> trades, MarketQuotes quotes)
     {
         var rates = new StockCostRates(stock.FeeRate, stock.SellTaxRate);
         var list = trades.ToList();
+        var price = EffectivePrice(stock, quotes);
         // 종목 통화 그대로 계산: 보유수량·평균매수가 (외화면 달러 등 기준 손익도)
-        var native = StockCalculator.Calculate(list, stock.CurrentPrice, rates, CurrencyDecimals(stock.Currency));
+        var native = StockCalculator.Calculate(list, price.Price, rates, CurrencyDecimals(stock.Currency));
         if (IsKrw(stock.Currency))
         {
             return new StockResponse(
                 stock.Id, stock.AccountId, stock.Account.Name, stock.Name, stock.Symbol,
-                stock.CurrentPrice, stock.PriceUpdatedAt, stock.FeeRate, stock.SellTaxRate,
+                price.Price, price.PriceUpdatedAt, stock.FeeRate, stock.SellTaxRate,
                 native.Quantity, native.AveragePrice, native.CostBasis, native.RealizedProfit, native.DividendIncome,
-                native.MarketValue, native.UnrealizedProfit, native.ReturnRate);
+                native.MarketValue, native.UnrealizedProfit, native.ReturnRate,
+                PriceSource: stock.PriceSource, PriceDate: price.PriceDate);
         }
 
         // 외화 종목: 거래를 그때 환율로 원화로 바꿔 한 번 더 계산한다 → 매입금액·손익이 원화(환차익 포함)
         // 원화 현재가 = 외화 현재가 × 지금 환율. 둘 중 하나라도 모르면 평가하지 않는다
-        var krwPrice = stock.CurrentPrice * stock.CurrentExchangeRate;
+        var krwPrice = price.Price * price.ExchangeRate;
         var krw = StockCalculator.Calculate(StockCalculator.ToKrw(list), krwPrice, rates);
         // 매입환율 = 원화 매입금액 ÷ 외화 매입금액. 다 팔았으면(0) 없음
         decimal? averageRate = native.CostBasis == 0 ? null : Math.Round(krw.CostBasis / native.CostBasis, 4, MidpointRounding.AwayFromZero);
         return new StockResponse(
             stock.Id, stock.AccountId, stock.Account.Name, stock.Name, stock.Symbol,
-            stock.CurrentPrice, stock.PriceUpdatedAt, stock.FeeRate, stock.SellTaxRate,
+            price.Price, price.PriceUpdatedAt, stock.FeeRate, stock.SellTaxRate,
             native.Quantity, native.AveragePrice, krw.CostBasis, krw.RealizedProfit, krw.DividendIncome,
             krwPrice is null ? null : krw.MarketValue,
             krwPrice is null ? null : krw.UnrealizedProfit,
             krwPrice is null ? null : krw.ReturnRate,
-            stock.Currency, stock.CurrentExchangeRate, averageRate, native.UnrealizedProfit, native.ReturnRate);
+            stock.Currency, price.ExchangeRate, averageRate, native.UnrealizedProfit, native.ReturnRate,
+            stock.PriceSource, ExchangeRateDate: price.ExchangeRateDate);
     }
 
     private async Task<StockResponse> GetResponseAsync(int id, CancellationToken cancellationToken)
     {
         var stock = await db.Stocks.AsNoTracking().Include(s => s.Account).SingleAsync(s => s.Id == id, cancellationToken);
         var trades = await db.StockTrades.AsNoTracking().Where(t => t.StockId == id).ToListAsync(cancellationToken);
-        return ToResponse(stock, trades);
+        return ToResponse(stock, trades, await LoadQuotesAsync([stock], cancellationToken));
     }
 
     // 같은 계좌에 같은 이름을 동시에 저장하면 고유 인덱스가 막는다 → false (CategoryService.TrySaveAsync 설명 참고)
@@ -499,14 +540,23 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         // 현재가가 바뀔 때만 "언제 기준 가격인지"를 새로 적는다. 이름만 고쳐도 시각이 바뀌면 헷갈린다
         // 비워 보내면 지금 통화 유지 (등록이면 Stock의 기본값 KRW)
         stock.Currency = EffectiveCurrency(request, stock);
+        // 비워 보내면 지금 설정 유지 (등록이면 Stock의 기본값 Manual)
+        stock.PriceSource = request.PriceSource ?? stock.PriceSource;
+        var isKrw = IsKrw(stock.Currency);
+        var auto = stock.PriceSource == PriceSource.Auto;
         // 원화 종목은 환율이 없다 (보내도 버린다)
-        var currentRate = IsKrw(stock.Currency) ? null : request.CurrentExchangeRate;
+        var currentRate = isKrw ? null : request.CurrentExchangeRate;
+        var currentPrice = request.CurrentPrice;
+        // 자동 시세가 대신하는 칸은 요청 값을 무시하고 저장된 값(공용 값이 없을 때 쓰는 직접 입력값)을 그대로 둔다 (결정 D37).
+        // 화면이 응답의 자동 값을 그대로 다시 보내도 직접 입력값으로 저장되지 않는다
+        if (auto && isKrw) currentPrice = stock.CurrentPrice;
+        if (auto && !isKrw) currentRate = stock.CurrentExchangeRate;
         // 현재가나 환율이 바뀔 때만 "언제 기준 가격인지"를 새로 적는다
-        if (stock.CurrentPrice != request.CurrentPrice || stock.CurrentExchangeRate != currentRate)
+        if (stock.CurrentPrice != currentPrice || stock.CurrentExchangeRate != currentRate)
         {
-            stock.CurrentPrice = request.CurrentPrice;
+            stock.CurrentPrice = currentPrice;
             stock.CurrentExchangeRate = currentRate;
-            stock.PriceUpdatedAt = request.CurrentPrice is null ? null : now;
+            stock.PriceUpdatedAt = currentPrice is null ? null : now;
         }
         stock.FeeRate = request.FeeRate ?? stock.FeeRate;
         stock.SellTaxRate = request.SellTaxRate ?? stock.SellTaxRate;
@@ -552,6 +602,15 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
             return (nameof(request.Currency), "거래가 있는 종목은 통화를 바꿀 수 없습니다.");
         if (!IsKrw(currency) && request.CurrentExchangeRate is { } currentRate && ExchangeRateError(currentRate) is { } currentRateError)
             return (nameof(request.CurrentExchangeRate), currentRateError);
+
+        // 원화 종목의 자동 시세는 종목코드가 공용 종목 목록에 있어야 쓸 수 있다 (외화 종목은 환율이라 언제든 켤 수 있다)
+        var priceSource = request.PriceSource ?? existing?.PriceSource ?? PriceSource.Manual;
+        if (priceSource == PriceSource.Auto && IsKrw(currency))
+        {
+            var symbol = string.IsNullOrWhiteSpace(request.Symbol) ? null : NormalizeCode(request.Symbol);
+            if (symbol is null || !await marketData.SecurityExistsAsync(symbol, cancellationToken))
+                return (nameof(request.PriceSource), "자동 시세는 종목 검색으로 고른 국내 종목(종목코드)만 쓸 수 있습니다.");
+        }
 
         if (RateError(request.FeeRate, "수수료율") is { } feeError) return (nameof(request.FeeRate), feeError);
         if (RateError(request.SellTaxRate, "매도 세금률") is { } taxError) return (nameof(request.SellTaxRate), taxError);
