@@ -45,40 +45,43 @@ public class AiInputBuilder(
         var today = KoreaTime.Today(time);
         var targetStart = new DateOnly(year, month, 1);
         var targetEnd = targetStart.AddMonths(1).AddDays(-1);
-        // 이번 달이면 오늘까지만 본다 (요일 평균의 분모에 아직 오지 않은 날이 들어가지 않게)
+        // 이번 달(진행 중)이면 모든 값을 오늘까지로 계산한다. 요일 평균의 분모에 아직 오지 않은 날이 들어가지 않고,
+        // 미리 적어 둔 미래 날짜 기록(예정 지출 등)도 빠져서 "오늘까지의 현황"으로 일관된다.
+        // 통계 화면의 월 기간은 말일까지라 미래 날짜 기록이 있으면 숫자가 조금 다를 수 있다 (결정 D38)
         var targetTo = targetEnd < today ? targetEnd : today;
         var firstStart = targetStart.AddMonths(-(MonthCount - 1));
         var previousStart = targetStart.AddMonths(-1);
         var previousEnd = targetStart.AddDays(-1);
 
         // 1) 달마다 수입·지출·저축률 (거래 없는 달도 0으로 채워져 온다)
-        var monthly = Value(await statistics.GetMonthlyTotalsAsync(firstStart, targetEnd, cancellationToken));
+        var monthly = Value(await statistics.GetMonthlyTotalsAsync(firstStart, targetTo, cancellationToken));
 
         // 2) 달마다 저금 (결정 D24의 기간 저금). 6번 부르지만 각각 SQL 몇 번이라 가볍다
         var netSaved = new List<decimal>(MonthCount);
         for (var i = 0; i < MonthCount; i++)
         {
             var start = firstStart.AddMonths(i);
-            var summary = Value(await savings.GetSummaryAsync(start, start.AddMonths(1).AddDays(-1), cancellationToken));
+            var end = start.AddMonths(1).AddDays(-1);
+            var summary = Value(await savings.GetSummaryAsync(start, end < targetTo ? end : targetTo, cancellationToken));
             netSaved.Add(summary.NetSaved);
         }
 
         // 3) 달마다 거래 수 (데이터가 적은지 AI가 알 수 있게). 이체는 수입·지출이 아니라 세지 않는다
         var counts = await db.Transactions
-            .Where(t => t.Date >= firstStart && t.Date <= targetEnd && t.Type != TransactionType.Transfer)
+            .Where(t => t.Date >= firstStart && t.Date <= targetTo && t.Type != TransactionType.Transfer)
             .GroupBy(t => new { t.Date.Year, t.Date.Month })
             .Select(g => new { g.Key.Year, g.Key.Month, Count = g.Count() })
             .ToDictionaryAsync(x => (x.Year, x.Month), x => x.Count, cancellationToken);
 
         // 4) 대분류별 지출 (대상 달, 직전 달)
-        var targetCategories = Value(await statistics.GetCategoryExpensesAsync(targetStart, targetEnd, null, cancellationToken));
+        var targetCategories = Value(await statistics.GetCategoryExpensesAsync(targetStart, targetTo, null, cancellationToken));
         var previousCategories = Value(await statistics.GetCategoryExpensesAsync(previousStart, previousEnd, null, cancellationToken));
 
         // 5) 요일별 평균 (대상 달, 오늘까지)
         var weekdays = Value(await statistics.GetWeekdayAveragesAsync(targetStart, targetTo, cancellationToken));
 
         // 6) 직전 달 말·대상 달 말 자산 (결정 D36). 오늘 이후 달은 서비스가 빼고 준다
-        var assets = Value(await accounts.GetHistoryAsync(previousStart, targetEnd, cancellationToken));
+        var assets = Value(await accounts.GetHistoryAsync(previousStart, targetTo, cancellationToken));
 
         // 7) 지금 투자 평가손익률 (합계 하나)
         var stockSummary = await stocks.GetSummaryAsync(cancellationToken);

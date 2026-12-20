@@ -4,6 +4,8 @@ using System.Text.Json;
 using Finora.Api.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 
 namespace Finora.Api.Tests;
@@ -136,6 +138,8 @@ public class AiApiTests(PostgresApiFactory factory) : IClassFixture<PostgresApiF
     {
         var client = await Server().RegisterAndLoginAsync();
         await ConsentAsync(client, true);
+        // 다른 달에 저장된 분석이 있어도 실패한 답이 건드리지 않는다
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/ai/reports/2026/10", null)).StatusCode);
         _fake.Respond = () => FakeAiAnalysisClient.Completion("{\"summary\": 123}");
 
         await AssertProblemAsync(await client.PostAsync(Report, null), HttpStatusCode.BadGateway, "ai_invalid");
@@ -144,6 +148,15 @@ public class AiApiTests(PostgresApiFactory factory) : IClassFixture<PostgresApiF
         _fake.Respond = () => FakeAiAnalysisClient.Completion("JSON이 아닌 문장");
         await AssertProblemAsync(await client.PostAsync(Report, null), HttpStatusCode.BadGateway, "ai_invalid");
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(Report)).StatusCode);
+
+        // 같은 달에 이미 있던 분석도 실패한 답으로 덮어쓰지 않는다
+        _fake.Respond = () => FakeAiAnalysisClient.Completion(FakeAiAnalysisClient.ValidJson("이전 분석"));
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(Report, null)).StatusCode);
+        _fake.Respond = () => FakeAiAnalysisClient.Completion("{\"summary\": 123}");
+        await AssertProblemAsync(await client.PostAsync(Report, null), HttpStatusCode.BadGateway, "ai_invalid");
+        var kept = await client.GetFromJsonAsync<JsonElement>(Report);
+        Assert.Equal("이전 분석", kept.GetProperty("report").GetProperty("summary").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/ai/reports/2026/10")).StatusCode);
     }
 
     [Fact]
@@ -261,6 +274,121 @@ public class AiApiTests(PostgresApiFactory factory) : IClassFixture<PostgresApiF
         Assert.Equal(stockSummary.GetProperty("returnRate").GetDecimal(), root.GetProperty("investment").GetProperty("returnRate").GetDecimal());
         Assert.Equal(7, root.GetProperty("weekdayAverages").GetArrayLength());
         Assert.Equal(2, root.GetProperty("assets").GetArrayLength());
+    }
+
+    // AI를 기다리는 사이 동의를 끄면 결과를 저장하지 않는다 (저장 직전 사용자 행을 잠그고 다시 확인)
+    [Fact]
+    public async Task RevokeConsent_WhileGenerating_DoesNotSave()
+    {
+        var client = await Server().RegisterAndLoginAsync();
+        await ConsentAsync(client, true);
+        _fake.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var generating = client.PostAsync(Report, null);
+        await _fake.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await ConsentAsync(client, false);
+        _fake.Hold.SetResult();
+
+        await AssertProblemAsync(await generating, HttpStatusCode.Forbidden, "consent_required");
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(Report)).StatusCode);
+    }
+
+    // 하루 횟수는 한국 날짜 기준: 자정(KST)이 지나면 다시 1부터 센다
+    [Fact]
+    public async Task DailyLimit_ResetsAfterKoreanMidnight()
+    {
+        // 2026-12-20 23:59 KST (= 14:59 UTC)
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 20, 14, 59, 0, TimeSpan.Zero));
+        var server = factory.WithWebHostBuilder(b => b
+            .UseSetting("Auth:LoginPermitPerMinute", "1000")
+            .UseSetting("Ai:DailyLimitPerUser", "1")
+            .WithAiFake(_fake)
+            .ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock)));
+        var client = await server.RegisterAndLoginAsync();
+        await ConsentAsync(client, true);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(Report, null)).StatusCode);
+        await AssertProblemAsync(await client.PostAsync(Report, null), HttpStatusCode.TooManyRequests, "daily_limit");
+
+        clock.UtcNow = clock.UtcNow.AddMinutes(2); // 2026-12-21 00:01 KST
+        var status = await client.GetFromJsonAsync<JsonElement>("/api/ai/status");
+        Assert.Equal(0, status.GetProperty("usedToday").GetInt32());
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(Report, null)).StatusCode);
+    }
+
+    // 실패한 시도(거절)도 비용이 들 수 있어 하루 횟수에 들어간다
+    [Fact]
+    public async Task FailedAttempt_StillCountsTowardDailyLimit()
+    {
+        var client = await Server().RegisterAndLoginAsync();
+        await ConsentAsync(client, true);
+        _fake.Respond = () => FakeAiAnalysisClient.Completion("", "refusal", "cyber");
+
+        await AssertProblemAsync(await client.PostAsync(Report, null), HttpStatusCode.BadGateway, "ai_refused");
+
+        var status = await client.GetFromJsonAsync<JsonElement>("/api/ai/status");
+        Assert.Equal(1, status.GetProperty("usedToday").GetInt32());
+    }
+
+    // AI 호출이 예외로 끝나도 진행 중 표시(문)가 풀려서 다음 요청은 409가 아니다
+    [Fact]
+    public async Task AfterClientException_NextRequestIsNotBlocked()
+    {
+        var client = await Server().RegisterAndLoginAsync();
+        await ConsentAsync(client, true);
+        _fake.Respond = () => throw new Finora.Api.Services.Ai.AiClientException(Finora.Api.Services.Ai.AiClientFailure.Unavailable, "down");
+        await AssertProblemAsync(await client.PostAsync(Report, null), HttpStatusCode.BadGateway, "ai_failed");
+
+        _fake.Respond = () => FakeAiAnalysisClient.Completion(FakeAiAnalysisClient.ValidJson("이번에는 성공"));
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(Report, null)).StatusCode);
+    }
+
+    // 사용자가 기다리다 요청을 취소해도(화면 이탈) 이미 시작한 분석은 끝까지 받아 저장한다
+    [Fact]
+    public async Task RequestCancelled_WhileGenerating_StillSaves()
+    {
+        var client = await Server().RegisterAndLoginAsync();
+        await ConsentAsync(client, true);
+        _fake.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var cancel = new CancellationTokenSource();
+        var generating = client.PostAsync(Report, null, cancel.Token);
+        await _fake.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        cancel.Cancel();
+        _fake.Hold.SetResult();
+        // 테스트 서버(TestServer)는 서버 쪽 처리가 끝나야 취소를 돌려줄 수 있어서, 답을 풀어 준 뒤에 기다린다. 결과(취소 또는 200)는 상관없다
+        try { await generating.WaitAsync(TimeSpan.FromSeconds(30)); } catch (OperationCanceledException) { }
+
+        // 저장은 요청과 따로 끝나므로 잠시 기다리며 확인한다
+        var saved = false;
+        for (var i = 0; i < 50 && !saved; i++)
+        {
+            saved = (await client.GetAsync(Report)).StatusCode == HttpStatusCode.OK;
+            if (!saved) await Task.Delay(100);
+        }
+        Assert.True(saved);
+    }
+
+    // 하위 분류 이름은 보내지 않는다 — 지출은 대분류로 합쳐서만 간다
+    [Fact]
+    public async Task Input_UsesTopLevelCategoriesOnly()
+    {
+        var client = await Server().RegisterAndLoginAsync();
+        var categories = await client.GetFromJsonAsync<List<JsonElement>>("/api/categories");
+        var food = categories!.Single(c => c.GetProperty("name").GetString() == "식비").GetProperty("id").GetInt32();
+        var sub = await CreateIdAsync(client, "/api/categories", new { name = "비밀하위QXC", parentId = food });
+        var leaf = await CreateIdAsync(client, "/api/categories", new { name = "비밀세부QXD", parentId = sub });
+        await CreateIdAsync(client, "/api/transactions", new { date = "2026-11-03", type = "Expense", categoryId = leaf, amount = 7000 });
+        await CreateIdAsync(client, "/api/transactions", new { date = "2026-11-04", type = "Expense", categoryId = food, amount = 3000 });
+
+        var preview = await client.GetStringAsync($"{Report}/preview");
+
+        Assert.DoesNotContain("QX", preview);
+        using var json = JsonDocument.Parse(preview);
+        var target = json.RootElement.GetProperty("categories").GetProperty("targetMonth");
+        var item = Assert.Single(target.EnumerateArray());
+        Assert.Equal("식비", item.GetProperty("category").GetString());
+        Assert.Equal(10000m, item.GetProperty("amount").GetDecimal());
     }
 
     // ---- 테스트 도우미 ----

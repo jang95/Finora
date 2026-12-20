@@ -21,26 +21,37 @@ public sealed class AnthropicAiAnalysisClient : IAiAnalysisClient
     // 모델 ID는 날짜가 붙지 않은 이 문자열 그대로 쓴다
     public const string Model = "claude-opus-5-5";
 
-    // 답의 최대 길이(토큰). 분석 JSON은 보통 1~2천 토큰이라 넉넉히 둔다. 넘으면 잘린 JSON이 오므로 실패로 처리한다
-    private const int MaxTokens = 4000;
+    // 답의 최대 길이(토큰). 이 모델은 답하기 전 생각(thinking)을 끌 수 없고 그 토큰도 이 한도에 들어간다.
+    // 한글 답(분석 JSON 1~2천 토큰)에 생각 몫까지 넉넉히 둔다. 넘으면 잘린 JSON이 오므로 실패로 처리한다
+    // (한도는 "최대"일 뿐이고 비용은 실제로 쓴 토큰만큼만 든다)
+    public const int MaxTokens = 16000;
+
+    // 한 번 시도의 제한 시간과 SDK 재시도 횟수.
+    // SDK는 시간 초과·429·5xx를 재시도하고, 시도마다 비용이 들 수 있어 재시도는 1번(최대 2번 시도)만 둔다.
+    // 4분 × 2번 = 8분 + 대기 → AiReportService.GenerateTimeout(10분)이 이보다 길어야 SDK가 먼저 끝난다
+    public static readonly TimeSpan AttemptTimeout = TimeSpan.FromMinutes(4);
+    public const int DefaultMaxRetries = 1;
 
     private readonly AnthropicClient? _client;
     private readonly ILogger<AnthropicAiAnalysisClient> _logger;
 
+    // DI(Program.cs)가 쓰는 생성자
     public AnthropicAiAnalysisClient(IOptions<AiOptions> options, ILogger<AnthropicAiAnalysisClient> logger)
+        : this(options.Value, logger, httpClient: null, DefaultMaxRetries)
+    {
+    }
+
+    // 테스트용 생성자: 가짜 HttpClient(FakeHttpHandler)를 넣어 실제 인터넷으로 나가지 않게 한다.
+    // internal: 이 프로젝트와 InternalsVisibleTo로 허락한 테스트 프로젝트만 쓸 수 있다 (DI는 public 생성자만 본다)
+    internal AnthropicAiAnalysisClient(AiOptions options, ILogger<AnthropicAiAnalysisClient> logger, HttpClient? httpClient, int maxRetries)
     {
         _logger = logger;
         // 키가 없으면 클라이언트를 만들지 않는다 (AiReportService가 먼저 503으로 막으므로 여기까지 오지 않는다)
-        if (options.Value.HasApiKey)
-        {
-            _client = new AnthropicClient
-            {
-                // 키는 Options에서만 읽는다. 로그·응답·예외 문구 어디에도 넣지 않는다
-                ApiKey = options.Value.AnthropicApiKey!,
-                // 한 번 시도의 제한 시간. SDK 재시도를 포함하면 최대 몇 분이 걸릴 수 있다
-                Timeout = TimeSpan.FromSeconds(90),
-            };
-        }
+        if (!options.HasApiKey) return;
+        // 키는 Options에서만 읽는다. 로그·응답·예외 문구 어디에도 넣지 않는다
+        _client = httpClient is null
+            ? new AnthropicClient { ApiKey = options.AnthropicApiKey!, Timeout = AttemptTimeout, MaxRetries = maxRetries }
+            : new AnthropicClient { ApiKey = options.AnthropicApiKey!, Timeout = AttemptTimeout, MaxRetries = maxRetries, HttpClient = httpClient };
     }
 
     public async Task<AiCompletion> CompleteAsync(
@@ -94,39 +105,33 @@ public sealed class AnthropicAiAnalysisClient : IAiAnalysisClient
                 (int)message.Usage.InputTokens,
                 (int)message.Usage.OutputTokens);
         }
-        // catch는 구체적인 예외부터 적는다. 앞의 catch가 먼저 맞으면 뒤는 보지 않는다
-        catch (AnthropicRateLimitException ex)
+        // when (조건): 조건이 참일 때만 이 catch가 예외를 잡는다. 분류할 수 없는 예외(요청 취소 등)는 그대로 위로 올라간다
+        catch (Exception ex) when (Classify(ex, cancellationToken) is { } failure)
         {
-            throw Fail(AiClientFailure.Busy, ex);
-        }
-        catch (AnthropicOverloadedException ex)
-        {
-            throw Fail(AiClientFailure.Busy, ex);
-        }
-        catch (AnthropicUnauthorizedException ex)
-        {
-            throw Fail(AiClientFailure.Unauthorized, ex);
-        }
-        catch (Anthropic5xxException ex)
-        {
-            throw Fail(AiClientFailure.Unavailable, ex);
-        }
-        catch (AnthropicServiceException ex)
-        {
-            throw Fail(AiClientFailure.Unavailable, ex);
-        }
-        catch (AnthropicIOException ex)
-        {
-            throw Fail(AiClientFailure.Unavailable, ex);
-        }
-        // HttpClient 시간 초과는 TaskCanceledException으로 온다. 요청을 취소한 경우(cancellationToken)는 그대로 던진다
-        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw Fail(AiClientFailure.Timeout, ex);
+            throw Fail(failure, ex);
         }
     }
 
-    // 로그에는 예외 종류만 남긴다. 예외 메시지에 요청 내용이 섞일 수 있어 남기지 않고, 키는 원래 들어가지 않는다
+    // SDK 예외 → Finora의 실패 종류. switch 식의 type pattern은 위에서부터 맞춰 보므로 구체적인(하위) 클래스를 먼저 적는다.
+    // 예) AnthropicOverloadedException·AnthropicServiceUnavailableException·AnthropicGatewayTimeoutException은
+    //     Anthropic5xxException의 하위 클래스라 5xx보다 앞에 둬야 한다. 순서가 틀려 절대 맞을 수 없는 줄이 생기면 컴파일 오류(CS8510)가 난다.
+    // JsonException: SDK가 응답 JSON을 읽다 실패한 경우. 메시지에 응답 내용이 섞일 수 있어 여기서 잡아 종류만 로그에 남긴다
+    internal static AiClientFailure? Classify(Exception ex, CancellationToken cancellationToken) => ex switch
+    {
+        // 결제·권한·키 문제 (사용 한도 초과는 429의 하위 클래스라 RateLimit보다 먼저) → 관리자가 고쳐야 한다
+        Anthropic.Models.AnthropicEnforcedSpendLimitReachedException or AnthropicPaymentRequiredException
+            or AnthropicForbiddenException or AnthropicUnauthorizedException => AiClientFailure.Unauthorized,
+        // 요청 한도·과부하·일시 중단 → 잠시 후 다시
+        AnthropicRateLimitException or AnthropicOverloadedException or AnthropicServiceUnavailableException => AiClientFailure.Busy,
+        // 시간 초과 (서버 쪽 408·504, HttpClient 시간 초과는 TaskCanceledException. 요청을 취소한 경우는 제외)
+        AnthropicGatewayTimeoutException or AnthropicRequestTimeoutException => AiClientFailure.Timeout,
+        TaskCanceledException when !cancellationToken.IsCancellationRequested => AiClientFailure.Timeout,
+        // 그 밖의 5xx·API 오류·네트워크·응답 읽기 실패
+        Anthropic5xxException or AnthropicServiceException or AnthropicIOException or AnthropicException or JsonException => AiClientFailure.Unavailable,
+        _ => null,
+    };
+
+    // 로그에는 예외 종류만 남긴다. 예외 메시지에 요청·응답 내용이 섞일 수 있어 남기지 않고, 키는 원래 들어가지 않는다
     private AiClientException Fail(AiClientFailure failure, Exception ex)
     {
         _logger.LogWarning("Claude API 호출 실패: {Failure} ({ExceptionType})", failure, ex.GetType().Name);
