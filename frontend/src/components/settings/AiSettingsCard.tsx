@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileSearch, Sparkles } from 'lucide-react'
 import AiPreviewDialog from '@/components/settings/AiPreviewDialog'
@@ -18,6 +18,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import {
   aiConsentQueryKey,
+  aiPreviewsQueryKey,
   aiReportsQueryKey,
   aiStatusQueryKey,
   getAiConsent,
@@ -42,23 +43,35 @@ function AiSettingsCard() {
   const previewTarget = addMonths(getThisMonth(), -1)
 
   // 동의 켜기/끄기 (useMutation 설명은 StatisticsPage 참고).
-  // 성공하면 AI 관련 캐시를 다시 불러온다: 상태(동의 여부)·동의·저장된 분석(끄면 서버에서 모두 지워짐).
-  // onSuccess에서 Promise를 돌려주면(return) 다시 불러오기가 끝날 때까지 isPending이 true로 남아 스위치가 잠겨 있다
+  // 성공하면 상태(동의 여부)·동의를 다시 불러온다.
+  // 끈 경우(enabled = false)에는 서버가 저장된 분석을 모두 지웠으므로, 분석·미리보기 캐시를 아예 버린다.
+  //   [invalidate vs remove] invalidate = "낡음" 표시만 한다 → 다시 불러오기 전까지 옛 값이 화면에 그대로 보인다.
+  //   remove = 캐시에서 삭제한다 → 지운 분석이 동의를 다시 켰을 때 잠깐 다시 보이는 일이 없다 (SavingDetailPage의 removeQueries 참고)
+  // onSuccess에서 Promise를 돌려주면(return) 다시 불러오기가 끝날 때까지 isPending이 true로 남는다
   const consentMutation = useMutation({
     mutationFn: setAiConsent,
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: (_result, enabled) => {
+      if (!enabled) {
+        queryClient.removeQueries({ queryKey: aiReportsQueryKey })
+        queryClient.removeQueries({ queryKey: aiPreviewsQueryKey })
+      }
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: aiStatusQueryKey }),
         queryClient.invalidateQueries({ queryKey: aiConsentQueryKey }),
-        queryClient.invalidateQueries({ queryKey: aiReportsQueryKey }),
-      ]),
+      ])
+    },
   })
+
+  // 확인 창이 닫힌 뒤 키보드 초점을 돌려줄 곳 (스위치). useRef 설명은 StockFormDialog 참고
+  const switchRef = useRef<HTMLButtonElement>(null)
 
   const consent = consentQuery.data
   const status = statusQuery.data
 
   // 스위치를 눌렀을 때. 켜기는 바로 보내고, 끄기는 저장된 분석이 지워지므로 한 번 더 묻는다
+  // 보내는 중에는 무시한다. 스위치를 disabled로 잠그면 초점이 사라져서(확인 창이 닫힐 때 돌려줄 수 없음) 대신 여기서 막는다
   function handleToggle(checked: boolean) {
+    if (consentMutation.isPending) return
     if (checked) consentMutation.mutate(true)
     else setIsConfirmOffOpen(true)
   }
@@ -93,10 +106,12 @@ function AiSettingsCard() {
           {/* [Label htmlFor + id] 글자를 눌러도 스위치가 켜지고, 화면 낭독기가 스위치 이름을 "AI 분석 사용에 동의"로 읽는다 */}
           <div className="flex items-center gap-3">
             <Switch
+              ref={switchRef}
               id="ai-consent"
               checked={consent?.enabled ?? false}
               onCheckedChange={handleToggle}
-              disabled={consent === undefined || consentMutation.isPending}
+              disabled={consent === undefined}
+              aria-busy={consentMutation.isPending}
               aria-describedby="ai-consent-state"
             />
             <div className="flex flex-col">
@@ -131,7 +146,14 @@ function AiSettingsCard() {
           여기서는 Trigger 버튼 대신 open/onOpenChange로 직접 연다 (스위치를 끄려는 순간 열어야 해서).
           취소하면 스위치는 켜진 그대로다 (checked가 서버 값을 따르고, 아직 아무것도 보내지 않았으므로) */}
       <AlertDialog open={isConfirmOffOpen} onOpenChange={setIsConfirmOffOpen}>
-        <AlertDialogContent>
+        {/* onCloseAutoFocus: 창이 닫힐 때 원래는 "창을 연 Trigger"로 초점을 돌린다. 여기는 Trigger가 없어서
+            기본 동작을 막고(preventDefault) 스위치로 직접 돌려준다 → 키보드 사용자가 제자리에서 이어서 쓸 수 있다 */}
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            switchRef.current?.focus()
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>AI 분석 동의를 끌까요?</AlertDialogTitle>
             <AlertDialogDescription>

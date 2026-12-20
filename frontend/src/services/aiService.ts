@@ -9,7 +9,10 @@ export const aiStatusQueryKey = ['ai', 'status'] as const
 export const aiConsentQueryKey = ['ai', 'consent'] as const
 export const aiReportsQueryKey = ['ai', 'reports'] as const
 export const aiReportQueryKey = (year: number, month: number) => ['ai', 'reports', year, month] as const
+export const aiPreviewsQueryKey = ['ai', 'preview'] as const
 export const aiPreviewQueryKey = (year: number, month: number) => ['ai', 'preview', year, month] as const
+// 분석 만들기 mutation의 이름표. 화면을 떠났다 돌아와도 "지금 만드는 중인지"를 이 이름으로 찾는다 (AiMonthlyAnalysisCard 참고)
+export const aiGenerateMutationKey = ['ai', 'generate'] as const
 
 export async function getAiStatus(): Promise<AiStatus> {
   return apiRequest<AiStatus>('/api/ai/status')
