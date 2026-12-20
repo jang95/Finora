@@ -327,6 +327,15 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
         var changed = await clientB.PutAsJsonAsync($"/api/savings/{savingB}/entries/{ownId}", new { date = "2026-03-15", type = "Deposit", amount = 1000, accountId = accountA });
         Assert.Equal(HttpStatusCode.BadRequest, changed.StatusCode);
 
+        // 만기 수령·중도해지의 받는 계좌로도 A의 계좌를 고를 수 없다
+        var depositResponse = await clientB.PostAsJsonAsync("/api/savings", new
+        {
+            name = "B의 예금", kind = "Deposit", startDate = "2026-02-01", maturityDate = "2027-02-01", interestRate = 3.2, openingAmount = 50000,
+        });
+        var depositB = (await depositResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var close = await clientB.PostAsJsonAsync($"/api/savings/{depositB}/close", new { type = "Cancel", date = "2026-06-01", accountId = accountA });
+        Assert.Equal(HttpStatusCode.BadRequest, close.StatusCode);
+
         // A의 잔액은 그대로
         Assert.Equal(100000m, (await clientA.GetFromJsonAsync<JsonElement>("/api/accounts"))[0].GetProperty("balance").GetDecimal());
     }

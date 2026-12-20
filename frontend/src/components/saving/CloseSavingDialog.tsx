@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import AccountSelect from '@/components/common/AccountSelect'
 import AmountInput from '@/components/common/AmountInput'
 import MoneyText from '@/components/common/MoneyText'
 import { Button } from '@/components/ui/button'
@@ -13,6 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import type { Account } from '@/types/asset'
 import type { CloseSavingInput, Saving } from '@/types/saving'
 import { getToday } from '@/utils/yearMonth'
 
@@ -23,12 +25,14 @@ interface CloseSavingDialogProps {
   closeType: CloseType | null
   onClose: () => void
   saving: Saving
+  // 내 계좌 목록. 받은 돈이 들어간 계좌를 고른다 (선택, 결정 D35)
+  accounts: Account[]
   onSubmit: (input: CloseSavingInput) => Promise<void>
 }
 
 // 적금·예금 만기 수령 / 중도해지 팝업 (결정 D24).
 // 받은 이자를 적으면 이자 기록(+ 가계부 수입)을 남기고, 현재 금액 + 이자 전부를 출금으로 기록한 뒤 완료로 바꾼다.
-function CloseSavingDialog({ closeType, onClose, saving, onSubmit }: CloseSavingDialogProps) {
+function CloseSavingDialog({ closeType, onClose, saving, accounts, onSubmit }: CloseSavingDialogProps) {
   return (
     // !== null: closeType이 있으면 열림. 닫기(바깥 클릭·Esc)를 누르면 onOpenChange(false) → onClose
     <Dialog open={closeType !== null} onOpenChange={(open) => !open && onClose()}>
@@ -42,7 +46,7 @@ function CloseSavingDialog({ closeType, onClose, saving, onSubmit }: CloseSaving
                 바꿉니다.
               </DialogDescription>
             </DialogHeader>
-            <CloseSavingForm closeType={closeType} saving={saving} onSubmit={onSubmit} onCancel={onClose} />
+            <CloseSavingForm closeType={closeType} saving={saving} accounts={accounts} onSubmit={onSubmit} onCancel={onClose} />
           </>
         )}
       </DialogContent>
@@ -53,11 +57,12 @@ function CloseSavingDialog({ closeType, onClose, saving, onSubmit }: CloseSaving
 interface CloseSavingFormProps {
   closeType: CloseType
   saving: Saving
+  accounts: Account[]
   onSubmit: (input: CloseSavingInput) => Promise<void>
   onCancel: () => void
 }
 
-function CloseSavingForm({ closeType, saving, onSubmit, onCancel }: CloseSavingFormProps) {
+function CloseSavingForm({ closeType, saving, accounts, onSubmit, onCancel }: CloseSavingFormProps) {
   const today = getToday()
   // 날짜 처음 값: 만기 수령이고 만기일이 이미 지났으면 만기일, 아니면 오늘.
   // 'YYYY-MM-DD' 문자열은 글자 순서 = 날짜 순서라서 <=로 바로 비교할 수 있다
@@ -66,6 +71,9 @@ function CloseSavingForm({ closeType, saving, onSubmit, onCancel }: CloseSavingF
   )
   const [interest, setInterest] = useState('')
   const [recordAsIncome, setRecordAsIncome] = useState(true)
+  // 받은 돈이 들어간 계좌 ('' = 선택 안 함). 새로 고르는 것이라 사용 중인 계좌만 보여준다
+  const [accountId, setAccountId] = useState('')
+  const accountOptions = accounts.filter((a) => a.isActive)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -86,6 +94,7 @@ function CloseSavingForm({ closeType, saving, onSubmit, onCancel }: CloseSavingF
         date,
         interest: interest === '' ? undefined : Number(interest),
         recordInterestAsIncome: recordAsIncome,
+        accountId: accountId === '' ? undefined : Number(accountId),
       })
     } catch (err) {
       setError(err instanceof Error ? err.message : '처리하지 못했습니다.')
@@ -130,6 +139,23 @@ function CloseSavingForm({ closeType, saving, onSubmit, onCancel }: CloseSavingF
           />
           {/* Checkbox 설명은 SavingEntryFormDialog 참고 */}
           <Label htmlFor="closeRecordAsIncome">이자를 가계부 수입으로도 기록</Label>
+        </div>
+      )}
+
+      {/* 계좌가 없으면 칸을 숨긴다 (SavingEntryFormDialog와 같다) */}
+      {accountOptions.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="closeAccount">입금 계좌</Label>
+          <AccountSelect
+            id="closeAccount"
+            accounts={accountOptions}
+            aria-describedby="closeAccountHelp"
+            value={accountId}
+            onChange={setAccountId}
+          />
+          <p id="closeAccountHelp" className="text-xs break-keep text-muted-foreground">
+            고르면 꺼낸 돈(현재 금액 + 이자)이 이 계좌 잔액에 더해집니다.
+          </p>
         </div>
       )}
 

@@ -83,6 +83,7 @@ public enum SavingCloseType
 
 // POST /api/savings/{id}/close 요청 — 만기 수령·중도해지.
 // Interest: 실제로 받은 이자(세후). 있으면 이자 기록(+ 가계부 수입)을 만들고, 그다음 남은 금액 전부를 출금으로 기록한다.
+// AccountId: 받은 돈이 들어간 내 계좌 (선택, 결정 D35). 만들어지는 출금 기록에만 연결한다 (이자 기록은 계좌 없음)
 public record CloseSavingRequest(
     [Required(ErrorMessage = "만기 수령/중도해지를 선택하세요.")]
     SavingCloseType? Type,
@@ -94,7 +95,9 @@ public record CloseSavingRequest(
 
     bool? RecordInterestAsIncome,
 
-    int? CategoryId);
+    int? CategoryId,
+
+    int? AccountId);
 
 // GET /api/savings/opening-estimate 쿼리 값. 아직 저장 전인 등록 폼의 값으로 계산하므로 저금 Id 없이 받는다.
 // [FromQuery]: 주소의 ?paymentType=Fixed&plannedAmount=300000… 를 이 record의 속성에 채운다

@@ -365,11 +365,18 @@ function SavingDetailPage() {
         onOpenChange={setIsEditOpen}
         saving={saving}
         openingAmount={openingAmount}
+        hasLinkedAccount={entries.some((e) => e.accountId !== undefined)}
         onSubmit={handleUpdateSaving}
         onDelete={handleDeleteSaving}
       />
 
-      <CloseSavingDialog closeType={closeType} onClose={() => setCloseType(null)} saving={saving} onSubmit={handleClose} />
+      <CloseSavingDialog
+        closeType={closeType}
+        onClose={() => setCloseType(null)}
+        saving={saving}
+        accounts={accountsQuery.data ?? []}
+        onSubmit={handleClose}
+      />
     </div>
   )
 }

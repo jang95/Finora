@@ -225,10 +225,12 @@ function SavingEntryForm({ savingKind, entry, accounts, onSubmit, onDelete, onCa
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>이 기록을 삭제할까요?</AlertDialogTitle>
-                <AlertDialogDescription>
+                <AlertDialogDescription className="break-keep">
                   {entry.transactionId !== undefined
                     ? '연결된 가계부 이자 수입도 함께 삭제됩니다. 되돌릴 수 없습니다.'
                     : '삭제한 기록은 되돌릴 수 없습니다.'}
+                  {/* 계좌에 연결한 입금·출금이면 그 계좌 잔액도 바뀐다 (결정 D35) */}
+                  {entry.accountId !== undefined && ' 계좌에 연결한 입금·출금도 함께 삭제되어 그 계좌 잔액이 바뀝니다.'}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

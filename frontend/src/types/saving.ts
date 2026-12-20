@@ -165,6 +165,7 @@ export interface CloseSavingInput {
   date: string
   interest?: number
   recordInterestAsIncome?: boolean
+  accountId?: number // 받은 돈이 들어간 계좌 (선택, 결정 D35). 만들어지는 출금 기록에만 연결된다
 }
 
 // 이미 가입한 적금(정액·26주형)의 기존 금액 추정 (GET /api/savings/opening-estimate)

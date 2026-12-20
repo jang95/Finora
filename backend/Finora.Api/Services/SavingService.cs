@@ -295,7 +295,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
 
     // 만기 수령·중도해지 (적금·예금). 한 번에 처리한다:
     //   ① 받은 이자가 있으면 이자 기록 (+ 가계부 수입)
-    //   ② 남은 금액 전부를 출금 기록 (메모 "만기 수령" / "중도해지")
+    //   ② 남은 금액 전부를 출금 기록 (메모 "만기 수령" / "중도해지"). 계좌를 골랐으면 이 출금에만 연결한다 (결정 D35)
     //   ③ 상태를 완료로
     // 모두 SaveChanges 한 번이라 중간에 실패하면 아무것도 저장되지 않는다.
     public async Task<ServiceResult<SavingDetailResponse>> CloseAsync(int id, CloseSavingRequest request, CancellationToken cancellationToken)
@@ -311,6 +311,9 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             return ServiceResult<SavingDetailResponse>.Invalid(nameof(request.Interest), "이자는 0 이상이어야 합니다.");
         if (interest > 0 && AmountError(interest) is { } amountError)
             return ServiceResult<SavingDetailResponse>.Invalid(nameof(request.Interest), amountError);
+        // 받은 돈이 들어간 계좌 (선택, 결정 D35). 새로 고르는 것이라 기록 입력과 같은 검사(내 계좌 + 사용 중)
+        if (await AccountErrorAsync(SavingEntryType.Withdrawal, request.AccountId, currentAccountId: null, cancellationToken) is { } accountError)
+            return ServiceResult<SavingDetailResponse>.Invalid(nameof(request.AccountId), accountError);
 
         if (saving.Kind == SavingKind.Free)
             return ServiceResult<SavingDetailResponse>.Conflict("자유저금은 출금한 뒤 상태를 완료로 바꾸세요.");
@@ -349,7 +352,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             db.SavingEntries.Add(new SavingEntry
             {
                 UserId = saving.UserId, SavingId = id, Type = SavingEntryType.Withdrawal, CreatedAt = now, UpdatedAt = now,
-                Date = date, Amount = balance, Memo = label,
+                Date = date, Amount = balance, Memo = label, AccountId = request.AccountId,
             });
         }
 

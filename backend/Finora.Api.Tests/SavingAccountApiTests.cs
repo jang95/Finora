@@ -138,7 +138,57 @@ public class SavingAccountApiTests(PostgresApiFactory factory) : IClassFixture<P
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/accounts/{bank}")).StatusCode);
     }
 
+    [Fact]
+    public async Task Close_LinksWithdrawalToAccount_InterestStaysUnlinked()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var bank = await CreateAccountAsync(client, "통장", 100000);
+        var saving = await CreateDepositSavingAsync(client, 1000000);
+
+        // 만기 수령: 원금 1,000,000 + 이자 10,000 → 출금 1,010,000이 통장으로 들어온다
+        var response = await client.PostAsJsonAsync($"/api/savings/{saving}/close",
+            new { type = "Maturity", date = "2026-06-01", interest = 10000, recordInterestAsIncome = false, accountId = bank });
+        response.EnsureSuccessStatusCode();
+        Assert.Equal(1110000m, await BalanceAsync(client, bank));
+
+        var entries = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("entries").EnumerateArray()
+            .Select(e => (Type: e.GetProperty("type").GetString(), AccountId: e.TryGetProperty("accountId", out var a) ? a.GetInt32() : (int?)null))
+            .ToList();
+        Assert.Contains(("Withdrawal", (int?)bank), entries);
+        Assert.Contains(("Interest", (int?)null), entries);
+    }
+
+    [Fact]
+    public async Task Close_RejectsUnknownOrInactiveAccount()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var old = await CreateAccountAsync(client, "옛 통장", 0);
+        (await client.PutAsJsonAsync($"/api/accounts/{old}", new { name = "옛 통장", type = "Bank", openingBalance = 0, openingDate = "2026-01-01", isActive = false }))
+            .EnsureSuccessStatusCode();
+        var saving = await CreateDepositSavingAsync(client, 1000000);
+
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync($"/api/savings/{saving}/close",
+            new { type = "Cancel", date = "2026-06-01", accountId = old }), "accountId");
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync($"/api/savings/{saving}/close",
+            new { type = "Cancel", date = "2026-06-01", accountId = int.MaxValue }), "accountId");
+
+        // 거절됐으므로 저금은 그대로 진행 중
+        var detail = await client.GetFromJsonAsync<JsonElement>($"/api/savings/{saving}");
+        Assert.Equal("Active", detail.GetProperty("saving").GetProperty("status").GetString());
+    }
+
     // ---- 테스트 도우미 ----
+
+    // 원금(기존 금액)이 들어 있는 예금 (가짜 데이터)
+    private static async Task<int> CreateDepositSavingAsync(HttpClient client, decimal openingAmount)
+    {
+        var response = await client.PostAsJsonAsync("/api/savings", new
+        {
+            name = "테스트 예금", kind = "Deposit", startDate = "2026-02-01", maturityDate = "2027-02-01", interestRate = 3.2, openingAmount,
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+    }
 
     private static async Task<int> CreateAccountAsync(HttpClient client, string name, decimal openingBalance, string openingDate = "2026-01-01")
     {

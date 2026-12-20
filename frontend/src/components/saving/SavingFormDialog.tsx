@@ -54,6 +54,8 @@ interface SavingFormDialogProps {
   saving?: Saving
   // 수정할 때 기존 금액. 저금 응답에는 없고 상세의 기록 목록(Opening 기록)에 있어서 부모가 찾아 넘긴다
   openingAmount?: number
+  // 이 저금의 기록 중 계좌에 연결한 입금·출금이 있는지 (삭제 확인 문구용, 결정 D35). 부모가 상세의 기록 목록에서 찾아 넘긴다
+  hasLinkedAccount?: boolean
   // 저장·삭제는 부모(SavingsPage, SavingDetailPage)가 한다. 컴포넌트는 입력값만 넘긴다 (TransactionFormDialog 설명 참고)
   onSubmit: (input: SavingInput) => Promise<void>
   // 수정할 때만 (삭제 버튼)
@@ -86,6 +88,7 @@ function SavingFormDialog({ open, onOpenChange, ...formProps }: SavingFormDialog
 interface SavingFormProps {
   saving?: Saving
   openingAmount?: number
+  hasLinkedAccount?: boolean
   onSubmit: (input: SavingInput) => Promise<void>
   onDelete?: () => Promise<void>
   onCancel: () => void
@@ -94,7 +97,7 @@ interface SavingFormProps {
 // 숫자 → 입력칸 문자열. 값이 없으면 빈 칸 (수정할 때 기존 값을 채우는 용도)
 const toText = (value: number | undefined) => value?.toString() ?? ''
 
-function SavingForm({ saving, openingAmount: initialOpening, onSubmit, onDelete, onCancel }: SavingFormProps) {
+function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = false, onSubmit, onDelete, onCancel }: SavingFormProps) {
   // 수정이면 그 저금 값으로, 등록이면 기본값으로 시작한다 (?. 와 ?? 설명은 TransactionFormDialog 참고)
   const [kind, setKind] = useState<SavingKind>(saving?.kind ?? 'Installment')
   // 새로 가입 / 이미 가입해 진행 중인 상품. 진행 중이면 "기존 금액" 칸이 나온다 (결정 D24)
@@ -384,9 +387,9 @@ function SavingForm({ saving, openingAmount: initialOpening, onSubmit, onDelete,
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>이 저금을 삭제할까요?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  모든 기록과, 가계부에 함께 기록한 이자 수입도 삭제됩니다. 되돌릴 수 없습니다. 기록을 남기려면 삭제 대신
-                  보관하세요.
+                <AlertDialogDescription className="break-keep">
+                  모든 기록과, 가계부에 함께 기록한 이자 수입도 삭제됩니다.
+                  {hasLinkedAccount && ' 계좌에 연결한 입금·출금도 함께 삭제되어 그 계좌 잔액이 바뀝니다.'} 되돌릴 수 없습니다. 기록을 남기려면 삭제 대신 보관하세요.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
