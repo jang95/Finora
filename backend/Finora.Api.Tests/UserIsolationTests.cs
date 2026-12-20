@@ -280,6 +280,36 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task Transfers_CannotUseOtherUsersAccount()
+    {
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        async Task<int> CreateAccountAsync(HttpClient client, string name)
+        {
+            var response = await client.PostAsJsonAsync("/api/accounts", new { name, type = "Bank", openingBalance = 100000, openingDate = "2026-01-01" });
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        }
+        var accountA = await CreateAccountAsync(clientA, "A의 통장");
+        var accountB = await CreateAccountAsync(clientB, "B의 통장");
+        var otherB = await CreateAccountAsync(clientB, "B의 지갑");
+
+        // B가 A의 계좌로 보내거나 A의 계좌에서 꺼낼 수 없다 (남의 계좌는 없는 계좌와 같다 → 400)
+        var toA = await clientB.PostAsJsonAsync("/api/transactions", new { date = "2026-03-15", type = "Transfer", amount = 1000, accountId = accountB, toAccountId = accountA });
+        var fromA = await clientB.PostAsJsonAsync("/api/transactions", new { date = "2026-03-15", type = "Transfer", amount = 1000, accountId = accountA, toAccountId = accountB });
+        Assert.Equal(HttpStatusCode.BadRequest, toA.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, fromA.StatusCode);
+        // B의 이체를 수정해서 A의 계좌로 바꾸는 것도 안 된다
+        var own = await clientB.PostAsJsonAsync("/api/transactions", new { date = "2026-03-15", type = "Transfer", amount = 1000, accountId = accountB, toAccountId = otherB });
+        Assert.Equal(HttpStatusCode.Created, own.StatusCode);
+        var ownId = (await own.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var changed = await clientB.PutAsJsonAsync($"/api/transactions/{ownId}", new { date = "2026-03-15", type = "Transfer", amount = 1000, accountId = accountB, toAccountId = accountA });
+        Assert.Equal(HttpStatusCode.BadRequest, changed.StatusCode);
+
+        // A의 잔액은 그대로
+        Assert.Equal(100000m, (await clientA.GetFromJsonAsync<JsonElement>("/api/accounts"))[0].GetProperty("balance").GetDecimal());
+    }
+
+    [Fact]
     public async Task Savings_OtherUserCannotSeeChangeOrRecordIntoSaving()
     {
         var clientA = await RegisterAndLoginAsync();

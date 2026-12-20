@@ -76,7 +76,8 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
         if (account is null) return ServiceResult<bool>.NotFound();
 
         // 거래가 있는 계좌를 지우면 그 거래가 어느 계좌 것이었는지 사라진다. 대신 사용 안 함으로 바꾸게 한다
-        if (await db.Transactions.AnyAsync(t => t.AccountId == id, cancellationToken))
+        // 이체의 받는 계좌로 쓰인 경우도 같다 (결정 D34)
+        if (await db.Transactions.AnyAsync(t => t.AccountId == id || t.ToAccountId == id, cancellationToken))
             return ServiceResult<bool>.Conflict("거래가 있는 계좌는 삭제할 수 없습니다. 더 이상 사용하지 않는 계좌로 바꾸세요.");
         // 주식 종목도 같다 (DB도 NoAction으로 막는다, 결정 D31)
         if (await db.Stocks.AnyAsync(s => s.AccountId == id, cancellationToken))
@@ -89,7 +90,7 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
 
     // ---- 내부 도우미 ----
 
-    // 계좌 → 응답. 잔액 = 기준 금액 + 기준일부터 오늘까지 이 계좌에 연결된 거래(수입은 더하고 지출은 뺀다) (결정 D30)
+    // 계좌 → 응답. 잔액 = 기준 금액 + 기준일부터 오늘까지 이 계좌에 연결된 거래(수입은 더하고 지출·보낸 이체는 빼고 받은 이체는 더한다) (결정 D30, D34)
     //   + 증권 계좌라면 그 계좌 종목의 매수·매도·배당 (예수금, 결정 D31. 식은 StockCalculator.NetAmount와 같다)
     // - 기준일보다 앞선 거래: 이미 기준 금액에 들어 있다고 본다 (주식 거래도 같다. 보유수량 계산에는 그대로 들어간다)
     // - 내일 이후로 적은 거래: 아직 일어나지 않았으므로 그날이 되면 반영된다
@@ -102,6 +103,11 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
             a.OpeningBalance + db.Transactions
                 .Where(t => t.AccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= today)
                 .Sum(t => t.Type == TransactionType.Income ? t.Amount : -t.Amount)
+            // 이체(결정 D34): 위 식에서 보내는 계좌(AccountId)는 지출처럼 빠지고, 받는 계좌(ToAccountId)는 여기서 더해진다.
+            // 기준일은 계좌마다 따로 본다: 받는 계좌의 기준일 전 이체는 받는 쪽 잔액에 반영하지 않는다
+            + db.Transactions
+                .Where(t => t.Type == TransactionType.Transfer && t.ToAccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= today)
+                .Sum(t => t.Amount)
             + db.StockTrades
                 // 탐색 속성 t.Stock → SQL JOIN으로 종목의 계좌를 본다
                 .Where(t => t.Stock.AccountId == a.Id && t.Date >= a.OpeningDate && t.Date <= today)

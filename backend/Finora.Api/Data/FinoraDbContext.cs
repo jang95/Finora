@@ -98,6 +98,12 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
                 .WithMany()
                 .HasForeignKey(x => x.AccountId)
                 .OnDelete(DeleteBehavior.NoAction);
+            // 이체의 받는 계좌도 같다 (결정 D34). 한 테이블이 같은 테이블(Accounts)을 두 번 가리키므로
+            // 어느 탐색 속성이 어느 외래 키인지 HasOne(...).HasForeignKey(...)로 짝지어 적는다
+            e.HasOne(x => x.ToAccount)
+                .WithMany()
+                .HasForeignKey(x => x.ToAccountId)
+                .OnDelete(DeleteBehavior.NoAction);
 
             e.HasQueryFilter(x => x.UserId == CurrentUserId);
         });

@@ -545,6 +545,9 @@ namespace Finora.Api.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<int?>("ToAccountId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Type")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -562,6 +565,8 @@ namespace Finora.Api.Data.Migrations
                     b.HasIndex("AccountId");
 
                     b.HasIndex("CategoryId");
+
+                    b.HasIndex("ToAccountId");
 
                     b.HasIndex("UserId", "Date");
 
@@ -828,6 +833,11 @@ namespace Finora.Api.Data.Migrations
                         .HasForeignKey("CategoryId")
                         .OnDelete(DeleteBehavior.NoAction);
 
+                    b.HasOne("Finora.Api.Data.Entities.Account", "ToAccount")
+                        .WithMany()
+                        .HasForeignKey("ToAccountId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("Finora.Api.Data.Entities.FinoraUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
@@ -837,6 +847,8 @@ namespace Finora.Api.Data.Migrations
                     b.Navigation("Account");
 
                     b.Navigation("Category");
+
+                    b.Navigation("ToAccount");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>

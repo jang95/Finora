@@ -1,4 +1,5 @@
 import { useState, type ComponentProps, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -126,10 +127,18 @@ function TransactionForm({
 
   // 고를 수 있는 계좌: 사용 중인 계좌 + 이 거래에 이미 연결된 계좌.
   // 사용 안 함으로 바꾼 계좌의 옛 거래를 열었을 때, 목록에 없어서 연결이 풀린 것처럼 보이지 않게 한다
-  const accountOptions = accounts.filter((a) => a.isActive || a.id === transaction?.accountId)
+  // (이체의 받는 계좌도 같다)
+  const accountOptions = accounts.filter(
+    (a) => a.isActive || a.id === transaction?.accountId || a.id === transaction?.toAccountId,
+  )
+  // 이체는 계좌가 2개 이상 있어야 할 수 있다. 부족하면 계좌 칸 대신 안내를 보여준다 (결정 D34)
+  const hasTooFewAccounts = isTransfer && accountOptions.length < 2
   const selectedAccount = accounts.find((a) => a.id.toString() === accountId)
+  const selectedToAccount = accounts.find((a) => a.id.toString() === toAccountId)
   // 'YYYY-MM-DD'는 자릿수가 같아서 문자열끼리 비교해도 날짜 순서와 같다
   const isBeforeOpening = selectedAccount !== undefined && date !== '' && date < selectedAccount.openingDate
+  // 받는 계좌도 기준일을 따로 본다. 기준일 전 이체는 받는 계좌 잔액에 반영되지 않는다 (결정 D30, D34)
+  const isBeforeToOpening = isTransfer && selectedToAccount !== undefined && date !== '' && date < selectedToAccount.openingDate
 
   function changeType(nextType: TransactionType) {
     setType(nextType)
@@ -145,7 +154,7 @@ function TransactionForm({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     // 화면 검사는 편의용이다. 최종 검사(내 계좌인지, 같은 계좌인지)는 Backend가 한다.
-    if (isSameAccount) return
+    if (isSameAccount || hasTooFewAccounts) return
     // 저장 중에는 버튼을 꺼서(disabled) 두 번 눌러 같은 거래가 두 번 저장되는 것을 막는다.
     // 실제 API는 응답까지 시간이 걸려서, 그 사이 사용자가 다시 누를 수 있기 때문이다.
     setError('')
@@ -260,8 +269,19 @@ function TransactionForm({
         </div>
       )}
 
+      {/* Link(react-router): <a>처럼 누르는 링크지만 페이지 전체를 새로 불러오지 않고 화면(라우트)만 바꾼다.
+          자산 화면으로 가면 지금 화면(가계부)이 사라지면서 이 창도 함께 닫힌다 */}
+      {hasTooFewAccounts && (
+        <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
+          이체하려면 계좌가 2개 이상 필요합니다.{' '}
+          <Link to="/assets" className="font-medium text-primary underline underline-offset-4">
+            자산 화면에서 계좌 추가하기
+          </Link>
+        </p>
+      )}
+
       {/* 등록한 계좌가 없으면 칸을 숨긴다. 계좌 없이 가계부만 쓰는 사람에게는 필요 없는 칸이다 */}
-      {(isTransfer || accountOptions.length > 0) && (
+      {!hasTooFewAccounts && (isTransfer || accountOptions.length > 0) && (
         <div className="flex flex-col gap-2">
           {/* 이체면 "보내는 계좌", 아니면 "계좌" */}
           <Label htmlFor="account">{isTransfer ? '보내는 계좌' : '계좌'}</Label>
@@ -274,14 +294,14 @@ function TransactionForm({
             onChange={setAccountId}
           />
           {isBeforeOpening && (
-            <p id="accountHelp" className="text-sm text-muted-foreground">
+            <p id="accountHelp" className="text-sm break-keep text-muted-foreground">
               이 계좌의 기준일({formatFullDate(selectedAccount.openingDate)})보다 앞선 거래라 잔액은 바뀌지 않습니다.
             </p>
           )}
         </div>
       )}
 
-      {isTransfer && (
+      {isTransfer && !hasTooFewAccounts && (
         <div className="flex flex-col gap-2">
           <Label htmlFor="toAccount">받는 계좌</Label>
           {/* aria-invalid / aria-describedby 설명은 RegisterPage의 비밀번호 확인 칸 참고 */}
@@ -297,6 +317,12 @@ function TransactionForm({
           {isSameAccount && (
             <p id="toAccountError" className="text-sm text-destructive">
               보내는 계좌와 받는 계좌가 같습니다.
+            </p>
+          )}
+          {!isSameAccount && isBeforeToOpening && (
+            <p id="toAccountError" className="text-sm break-keep text-muted-foreground">
+              받는 계좌의 기준일({formatFullDate(selectedToAccount.openingDate)})보다 앞선 이체라 받는 계좌 잔액은 바뀌지 않습니다.
+              {!isBeforeOpening && ' 보내는 계좌에서만 빠지므로 총자산이 그만큼 줄어듭니다.'}
             </p>
           )}
         </div>
@@ -351,7 +377,7 @@ function TransactionForm({
         <Button type="button" variant="outline" onClick={onCancel}>
           취소
         </Button>
-        <Button type="submit" disabled={isSaving || isSameAccount}>
+        <Button type="submit" disabled={isSaving || isSameAccount || hasTooFewAccounts}>
           {isSaving ? '저장 중...' : '저장'}
         </Button>
       </DialogFooter>
