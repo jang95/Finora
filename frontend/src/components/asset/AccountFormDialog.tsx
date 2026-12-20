@@ -47,7 +47,11 @@ function AccountFormDialog({ open, onOpenChange, ...formProps }: AccountFormDial
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{formProps.account ? '계좌 수정' : '계좌 등록'}</DialogTitle>
-          <DialogDescription>통장이나 현금을 등록하세요. 예금·적금은 저금 메뉴에서 관리합니다.</DialogDescription>
+          <DialogDescription>
+            {formProps.account
+              ? '계좌 정보를 고치세요. 잔액은 기준 금액과 연결된 거래로 계산합니다.'
+              : '통장, 현금, 증권 계좌를 등록하세요. 예금·적금은 저금 메뉴에서 관리합니다.'}
+          </DialogDescription>
         </DialogHeader>
         <AccountForm {...formProps} onCancel={() => onOpenChange(false)} />
       </DialogContent>
@@ -65,6 +69,12 @@ function AccountForm({ account, onSubmit, onDelete, onCancel }: AccountFormProps
   const [isActive, setIsActive] = useState(account?.isActive ?? true)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
+  // 증권 계좌는 금액 칸이 "현재 예수금"이다 (결정 D31). 보유 종목·손익은 매수·매도 기록으로 계산하므로
+  // 계좌에는 지금 남은 현금만 적으면 되고, 비워 두면 0원으로 저장한다
+  const isBrokerage = type === 'Brokerage'
+  // 예수금은 마이너스가 되지 않으므로 증권 계좌에서는 마이너스 체크를 숨긴다.
+  // 다만 이미 마이너스로 저장된 계좌를 고칠 때는 값을 알 수 있게 그대로 보여준다
+  const showNegative = !isBrokerage || isNegative
 
   // 저장과 삭제는 "버튼 끄기 → 실행 → 실패하면 문구 → 버튼 켜기" 순서가 같아서 함수 하나로 묶었다.
   // 매개변수로 "할 일"(함수)을 받는다. C#의 Func<Task>와 같다.
@@ -82,7 +92,8 @@ function AccountForm({ account, onSubmit, onDelete, onCancel }: AccountFormProps
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const size = Number(amount)
+    // 증권 계좌는 금액을 비워 두면 0원이다. Number('')도 0이지만 뜻을 드러내려고 따로 적었다
+    const size = isBrokerage && amount === '' ? 0 : Number(amount)
     void run(
       () =>
         onSubmit({
@@ -144,27 +155,32 @@ function AccountForm({ account, onSubmit, onDelete, onCancel }: AccountFormProps
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label htmlFor="openingBalance">기준 금액</Label>
+        <Label htmlFor="openingBalance">{isBrokerage ? '현재 예수금' : '기준 금액'}</Label>
         {/* pattern을 바꿔서 0원도 받는다 (AmountInput 기본값은 1 이상). 새로 만든 통장은 0원일 수 있다 */}
         <AmountInput
           id="openingBalance"
           pattern="[0-9,]+"
-          required
+          required={!isBrokerage}
+          placeholder={isBrokerage ? '비워 두면 0원' : '0'}
           aria-describedby="openingBalanceHelp"
           value={amount}
           onChange={setAmount}
         />
         <p id="openingBalanceHelp" className="text-sm text-muted-foreground">
-          기준일이 시작될 때 계좌에 있던 돈입니다. 기준일 전의 거래는 이 금액에 이미 들어 있는 것으로 봅니다.
+          {isBrokerage
+            ? '증권사 앱의 예수금을 그대로 적으세요. 기준일 전의 매수·매도는 보유 종목과 손익에만 반영되고 예수금은 바꾸지 않습니다. 기준일부터의 거래는 예수금에도 반영됩니다.'
+            : '기준일이 시작될 때 계좌에 있던 돈입니다. 기준일 전의 거래는 이 금액에 이미 들어 있는 것으로 봅니다.'}
         </p>
-        <div className="flex items-center gap-2 py-1">
-          <Checkbox
-            id="isNegative"
-            checked={isNegative}
-            onCheckedChange={(checked) => setIsNegative(checked === true)}
-          />
-          <Label htmlFor="isNegative">마이너스 금액 (마이너스 통장)</Label>
-        </div>
+        {showNegative && (
+          <div className="flex items-center gap-2 py-1">
+            <Checkbox
+              id="isNegative"
+              checked={isNegative}
+              onCheckedChange={(checked) => setIsNegative(checked === true)}
+            />
+            <Label htmlFor="isNegative">마이너스 금액 (마이너스 통장)</Label>
+          </div>
+        )}
       </div>
 
       {/* 새로 등록하는 계좌는 항상 사용 중이라 수정할 때만 보여준다 */}
