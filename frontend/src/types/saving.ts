@@ -1,12 +1,14 @@
 // 저금 (결정 D24). Backend 응답 DTO(SavingResponses.cs)와 이름·형태를 맞춘다.
 // enum은 Backend가 문자열로 보낸다 (Program.cs JsonStringEnumConverter) → TypeScript에서는 문자열 union 타입으로 받는다.
 
-// 종류: 자유저금 / 적금 / 예금
-export type SavingKind = 'Free' | 'Installment' | 'Deposit'
+// 종류: 자유저금 / 적금 / 예금 / 청약(주택청약, 결정 D33 — 만기 없음, 출금 없이 해지만, 구간 금리)
+export type SavingKind = 'Free' | 'Installment' | 'Deposit' | 'Housing'
 // 적금 납입 방식: 정액 / 자유적립 / 26주형(매주 증액)
 export type SavingPaymentType = 'Fixed' | 'Flexible' | 'WeeklyIncreasing'
 // 이자 방식: 단리 / 월복리
 export type InterestMethod = 'Simple' | 'MonthlyCompound'
+// 이자 과세 유형 (결정 D32): 일반과세 / 상호금융 저율과세 / 세금우대 / 비과세. 세율 숫자는 Backend가 유형·가입일로 계산한다
+export type SavingTaxType = 'General' | 'MutualLowRate' | 'Preferential' | 'TaxFree'
 // 상태: 진행 중 / 완료(달성·만기 수령·해지) / 보관
 export type SavingStatus = 'Active' | 'Completed' | 'Archived'
 
@@ -23,6 +25,8 @@ export interface SavingCalculation {
   monthlyRequired?: number // 자유저금: 목표일까지 남은 달마다 넣어야 하는 돈
   plannedToDate?: number
   planDifference?: number // 양수 = 계획보다 앞섬, 음수 = 뒤처짐
+  // 청약만: 오늘 해지하면 새로 넣은 돈에 붙는 금리(%). 이때 expected… 값은 "만기"가 아니라 "오늘 해지하면" 기준
+  housingRate?: number
 }
 
 export interface Saving {
@@ -35,7 +39,10 @@ export interface Saving {
   maturityDate?: string // 적금·예금은 만기일, 자유저금은 목표일(선택)
   interestRate?: number // 연이율(%)
   interestMethod: InterestMethod
-  taxRate: number // 세율(%) 기본 15.4, 비과세 0
+  taxType: SavingTaxType
+  isHighIncome: boolean // 상호금융: 총급여 7천만 원 초과(농어민 조합원 아님)
+  isYouthHousing: boolean // 청약: 청년 주택드림 청약통장
+  taxRate: number // 실제 적용 세율(%) — Backend가 taxType·가입일·isHighIncome으로 계산
   paymentType?: SavingPaymentType
   plannedAmount?: number
   status: SavingStatus
@@ -70,12 +77,20 @@ export const SAVING_KIND_LABELS: Record<SavingKind, string> = {
   Free: '자유저금',
   Installment: '적금',
   Deposit: '예금',
+  Housing: '청약',
 }
 
 export const PAYMENT_TYPE_LABELS: Record<SavingPaymentType, string> = {
   Fixed: '정액',
   Flexible: '자유적립',
   WeeklyIncreasing: '26주',
+}
+
+export const TAX_TYPE_LABELS: Record<SavingTaxType, string> = {
+  General: '일반과세',
+  MutualLowRate: '상호금융 저율과세',
+  Preferential: '세금우대',
+  TaxFree: '비과세',
 }
 
 // 저금 등록·수정 요청 (POST/PUT /api/savings, SaveSavingRequest). 종류에 맞지 않는 칸은 보내지 않는다(undefined → JSON에서 빠짐).
@@ -89,7 +104,9 @@ export interface SavingInput {
   maturityDate?: string
   interestRate?: number
   interestMethod?: InterestMethod
-  taxRate?: number
+  taxType?: SavingTaxType
+  isHighIncome?: boolean
+  isYouthHousing?: boolean
   paymentType?: SavingPaymentType
   plannedAmount?: number
   memo?: string
@@ -107,6 +124,7 @@ export const ENTRY_TYPE_LABELS: Record<SavingEntryType, string> = {
 }
 
 // 저금 기록 한 건. 이자를 가계부 수입으로도 기록했으면 그 거래의 id·카테고리가 함께 온다
+// 입금·출금에 계좌를 연결했으면 그 계좌 id·이름도 온다 (결정 D35)
 export interface SavingEntry {
   id: number
   date: string
@@ -116,6 +134,8 @@ export interface SavingEntry {
   transactionId?: number
   categoryId?: number
   categoryName?: string
+  accountId?: number
+  accountName?: string
 }
 
 // 상세 (GET /api/savings/{id}): 저금 + 기록 목록(최신 날짜가 위)
@@ -145,12 +165,14 @@ export interface SavingBalancePoint {
 
 // 기록 추가·수정 요청 (SaveSavingEntryRequest). 기존 금액(Opening)은 여기로 보내지 않는다 (저금 등록·수정의 openingAmount로)
 // recordAsIncome: 이자일 때만 — 가계부 수입으로도 기록할지 (결정 D24, 기본 켬)
+// accountId: 입금·출금일 때만 (선택, 결정 D35) — 입금은 이 계좌에서 빠지고, 출금은 이 계좌로 들어온다
 export interface SavingEntryInput {
   date: string
   type: Exclude<SavingEntryType, 'Opening'>
   amount: number
   memo?: string
   recordAsIncome?: boolean
+  accountId?: number
 }
 
 // 만기 수령·중도해지 요청 (POST /api/savings/{id}/close). 적금·예금만.
@@ -160,6 +182,7 @@ export interface CloseSavingInput {
   date: string
   interest?: number
   recordInterestAsIncome?: boolean
+  accountId?: number // 받은 돈이 들어간 계좌 (선택, 결정 D35). 만들어지는 출금 기록에만 연결된다
 }
 
 // 이미 가입한 적금(정액·26주형)의 기존 금액 추정 (GET /api/savings/opening-estimate)

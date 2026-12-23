@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownLeft, ArrowUpRight } from 'lucide-react'
 import AccountCard from '@/components/settings/AccountCard'
+import AiSettingsCard from '@/components/settings/AiSettingsCard'
 import CategorySection from '@/components/settings/CategorySection'
 import PasswordChangeCard from '@/components/settings/PasswordChangeCard'
 import ServerStatusCard from '@/components/settings/ServerStatusCard'
@@ -12,6 +13,7 @@ import {
   getCategories,
   renameCategory,
 } from '@/services/categoryService'
+import { stocksQueryKey } from '@/services/stockService'
 import { transactionsQueryKey } from '@/services/transactionService'
 import type { CategoryType } from '@/types/category'
 
@@ -34,6 +36,8 @@ function SettingsPage() {
     await queryClient.invalidateQueries({ queryKey: categoriesQueryKey })
     // 가계부에 표시되는 카테고리 이름도 바뀌었을 수 있으므로 거래 데이터도 다시 불러오게 한다.
     await queryClient.invalidateQueries({ queryKey: transactionsQueryKey })
+    // 주식 배당 거래에도 수입 카테고리 이름이 보인다
+    await queryClient.invalidateQueries({ queryKey: stocksQueryKey })
   }
 
   // 수입/지출 섹션이 같은 처리를 쓰도록 종류만 받아서 props 묶음을 만든다.
@@ -80,6 +84,9 @@ function SettingsPage() {
           <CategorySection title="수입 카테고리" icon={ArrowDownLeft} tone="income" {...sectionProps('Income')} />
         </div>
       )}
+
+      {/* AI 월간 분석 사용 동의 (결정 D38). 분석 결과는 통계 화면에서 본다 */}
+      <AiSettingsCard />
 
       <div className="grid items-start gap-6 md:grid-cols-2">
         <PasswordChangeCard />

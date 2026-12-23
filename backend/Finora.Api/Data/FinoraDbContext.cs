@@ -19,7 +19,14 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
     public DbSet<Transaction> Transactions => Set<Transaction>();
     public DbSet<Saving> Savings => Set<Saving>();
     public DbSet<SavingEntry> SavingEntries => Set<SavingEntry>();
+    public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<Stock> Stocks => Set<Stock>();
+    public DbSet<StockTrade> StockTrades => Set<StockTrade>();
     public DbSet<DashboardLayout> DashboardLayouts => Set<DashboardLayout>();
+    public DbSet<AiMonthlyReport> AiMonthlyReports => Set<AiMonthlyReport>();
+    // 공용 시세 테이블 (결정 D37). 사용자 소유가 아니라 Global Query Filter가 없다
+    public DbSet<Security> Securities => Set<Security>();
+    public DbSet<ExchangeRate> ExchangeRates => Set<ExchangeRate>();
 
     // Global Query Filter에서 쓰는 현재 사용자 Id.
     // DbContext의 속성으로 두어야 EF Core가 쿼리를 실행할 때마다 그 시점의 값을 읽는다. (모델은 한 번만 만들어지고 재사용되므로)
@@ -90,6 +97,17 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
                 .WithMany()
                 .HasForeignKey(x => x.CategoryId)
                 .OnDelete(DeleteBehavior.NoAction);
+            // 거래가 있는 계좌도 같은 이유로 지울 수 없다 (AccountService가 먼저 확인하고, DB가 최종으로 막는다)
+            e.HasOne(x => x.Account)
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.NoAction);
+            // 이체의 받는 계좌도 같다 (결정 D34). 한 테이블이 같은 테이블(Accounts)을 두 번 가리키므로
+            // 어느 탐색 속성이 어느 외래 키인지 HasOne(...).HasForeignKey(...)로 짝지어 적는다
+            e.HasOne(x => x.ToAccount)
+                .WithMany()
+                .HasForeignKey(x => x.ToAccountId)
+                .OnDelete(DeleteBehavior.NoAction);
 
             e.HasQueryFilter(x => x.UserId == CurrentUserId);
         });
@@ -104,6 +122,7 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
             e.Property(x => x.InterestMethod).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.PaymentType).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.TaxType).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.TargetAmount).HasPrecision(18, 2);
             e.Property(x => x.PlannedAmount).HasPrecision(18, 2);
             // numeric(6,3): 연이율 3.555%처럼 소수 셋째 자리까지 (최대 999.999)
@@ -148,8 +167,115 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
                 .WithMany()
                 .HasForeignKey(x => x.TransactionId)
                 .OnDelete(DeleteBehavior.SetNull);
+            // 입금·출금에 연결한 계좌 (결정 D35). 거래의 계좌와 같이 NoAction: 기록이 연결된 계좌는 지우지 못한다
+            e.HasOne(x => x.Account)
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.NoAction);
 
             e.HasQueryFilter(x => x.UserId == CurrentUserId);
+        });
+
+        // 계좌 (결정 D30)
+        modelBuilder.Entity<Account>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(50);
+            e.Property(x => x.Type).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.OpeningBalance).HasPrecision(18, 2);
+            // 한 사용자 안에서 계좌 이름은 하나만. UserId로 시작하는 인덱스라 "내 계좌 목록" 조회에도 쓰인다
+            e.HasIndex(x => new { x.UserId, x.Name }).IsUnique();
+            e.HasOne<FinoraUser>()
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            e.HasQueryFilter(x => x.UserId == CurrentUserId);
+        });
+
+        // 주식 종목 (결정 D31)
+        modelBuilder.Entity<Stock>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(50);
+            e.Property(x => x.Symbol).HasMaxLength(20);
+            // 주식 단가는 numeric(18,6) (계획서 8장 공통 규칙). 해외 주식은 소수 넷째 자리 가격도 있다
+            e.Property(x => x.CurrentPrice).HasPrecision(18, 6);
+            // HasDefaultValue: 이미 있는 종목(원화)에도 값이 들어가게 Migration이 기본값 KRW로 칸을 만든다
+            e.Property(x => x.Currency).HasMaxLength(3).HasDefaultValue("KRW");
+            e.Property(x => x.CurrentExchangeRate).HasPrecision(18, 4);
+            // numeric(6,4): 0.0150%처럼 소수 넷째 자리까지 (최대 99.9999)
+            e.Property(x => x.FeeRate).HasPrecision(6, 4);
+            e.Property(x => x.SellTaxRate).HasPrecision(6, 4);
+            // 기존 종목도 Migration이 "Manual"로 채운다 (Currency의 HasDefaultValue와 같은 이유)
+            e.Property(x => x.PriceSource).HasConversion<string>().HasMaxLength(16).HasDefaultValue(PriceSource.Manual);
+            // 같은 증권 계좌 안에서 종목 이름은 하나만 (다른 계좌에는 같은 종목이 또 있을 수 있다)
+            e.HasIndex(x => new { x.UserId, x.AccountId, x.Name }).IsUnique();
+            e.HasOne<FinoraUser>()
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+            // 종목이 있는 계좌는 지울 수 없다 (AccountService가 먼저 확인하고 DB가 최종으로 막는다. NoAction 이유는 Transaction → Category 설명 참고)
+            e.HasOne(x => x.Account)
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.NoAction);
+
+            e.HasQueryFilter(x => x.UserId == CurrentUserId);
+        });
+
+        // 주식 거래: 매수 / 매도 / 배당 (결정 D31)
+        modelBuilder.Entity<StockTrade>(e =>
+        {
+            e.Property(x => x.Type).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Quantity).HasPrecision(18, 6);
+            e.Property(x => x.Price).HasPrecision(18, 6);
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.Fee).HasPrecision(18, 2);
+            e.Property(x => x.Tax).HasPrecision(18, 2);
+            e.Property(x => x.ExchangeRate).HasPrecision(18, 4);
+            e.Property(x => x.Memo).HasMaxLength(100);
+            // 종목 하나의 거래를 모아 계산하므로 StockId로 찾는다. 기간 조회(통계)용으로 (UserId, Date)도 둔다
+            e.HasIndex(x => x.StockId);
+            e.HasIndex(x => new { x.UserId, x.Date });
+            e.HasOne<FinoraUser>()
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+            // 종목을 지우면 그 거래내역도 함께 지운다 (저금 → 저금 기록과 같음. 화면에서 한 번 더 묻는다)
+            e.HasOne(x => x.Stock)
+                .WithMany()
+                .HasForeignKey(x => x.StockId)
+                .OnDelete(DeleteBehavior.Cascade);
+            // 배당 수입 거래 하나는 배당 기록 하나에만 연결된다. 가계부에서 그 거래를 지우면 기록은 남기고 연결만 끊는다
+            // (SavingEntries의 이자 연결과 같은 규칙)
+            e.HasIndex(x => x.TransactionId).IsUnique();
+            e.HasOne(x => x.Transaction)
+                .WithMany()
+                .HasForeignKey(x => x.TransactionId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            e.HasQueryFilter(x => x.UserId == CurrentUserId);
+        });
+
+        // 공용 종목·전일 종가 (결정 D37). UserId·HasQueryFilter가 없다: 모든 사용자가 같은 행을 읽는다.
+        // 사용자 API는 읽기만 하고, 쓰기는 서버의 자동 갱신(MarketDataRefresher)만 한다
+        modelBuilder.Entity<Security>(e =>
+        {
+            e.Property(x => x.Code).HasMaxLength(6);
+            e.Property(x => x.Isin).HasMaxLength(12);
+            e.Property(x => x.Name).HasMaxLength(100);
+            e.Property(x => x.Market).HasMaxLength(16);
+            e.Property(x => x.ClosePrice).HasPrecision(18, 2);
+            // 갱신할 때 종목코드로 찾아 고친다(upsert) → 같은 코드는 한 줄만
+            e.HasIndex(x => x.Code).IsUnique();
+        });
+
+        // 공용 날짜별 환율 (결정 D37). 통화·날짜마다 한 줄
+        modelBuilder.Entity<ExchangeRate>(e =>
+        {
+            e.Property(x => x.Currency).HasMaxLength(3);
+            // numeric(18,6): 엔화(100엔 고시)를 1엔으로 나눈 값도 잘리지 않게 소수 여섯째 자리까지
+            e.Property(x => x.Rate).HasPrecision(18, 6);
+            e.HasIndex(x => new { x.Currency, x.RateDate }).IsUnique();
         });
 
         // 위젯 배치 (결정 D27)
@@ -160,6 +286,25 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
             e.Property(x => x.LayoutJson).HasColumnType("jsonb");
             // 사용자·화면당 배치는 하나만
             e.HasIndex(x => new { x.UserId, x.Page }).IsUnique();
+            e.HasOne<FinoraUser>()
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            e.HasQueryFilter(x => x.UserId == CurrentUserId);
+        });
+
+        // AI 월간 분석 (결정 D38)
+        modelBuilder.Entity<AiMonthlyReport>(e =>
+        {
+            e.Property(x => x.ResultJson).HasColumnType("jsonb");
+            e.Property(x => x.Model).HasMaxLength(64);
+            // 진행 상태를 글자로 저장 (결정 D39, AiMonthlyReport.Status 설명 참고)
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.ErrorCode).HasMaxLength(32);
+            e.Property(x => x.ErrorMessage).HasMaxLength(200);
+            // 사용자·연·월당 하나만 ("다시 분석"은 덮어쓴다)
+            e.HasIndex(x => new { x.UserId, x.Year, x.Month }).IsUnique();
             e.HasOne<FinoraUser>()
                 .WithMany()
                 .HasForeignKey(x => x.UserId)

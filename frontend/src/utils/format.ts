@@ -76,3 +76,74 @@ export function formatFullDate(date: string): string {
   const [year, month, day] = date.split('-').map(Number)
   return fullDateFormatter.format(new Date(year, month - 1, day))
 }
+
+// 요일 없이 월·일만. 시세 기준일 "12월 18일 기준"처럼 짧게 쓸 때. '2026-12-18' → "12월 18일"
+export function formatMonthDay(date: string): string {
+  const [, month, day] = date.split('-').map(Number)
+  return `${month}월 ${day}일`
+}
+
+// 소수 여섯째 자리까지 (주식 수량·단가. 해외 소수점 거래는 0.5주처럼 소수가 있다)
+const decimalFormatter = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 6 })
+
+// 주식 수량. 20 → "20주", 0.5 → "0.5주"
+export function formatQuantity(quantity: number): string {
+  return `${decimalFormatter.format(quantity)}주`
+}
+
+// 소수가 있을 수 있는 숫자를 쉼표와 함께. 단가 71250.5 → "71,250.5"
+export function formatDecimal(value: number): string {
+  return decimalFormatter.format(value)
+}
+
+// 통화마다 포맷터를 한 번만 만들어 재사용한다 (Map: 통화 코드 → 포맷터)
+const priceFormatters = new Map<string, Intl.NumberFormat>()
+
+// 종목 통화의 가격. 원화는 "71,250.5원", 외화는 통화 기호와 함께 "US$210.50", "JP¥1,500"
+// style: 'currency'면 통화마다 기본 소수 자리(달러 2, 엔 0)를 쓴다. 단가는 소수 주처럼 잘게 적을 수 있어 Backend와 같이 여섯째 자리까지 보여준다
+export function formatPrice(amount: number, currency: string): string {
+  if (currency === 'KRW') return `${formatDecimal(amount)}원`
+  let formatter = priceFormatters.get(currency)
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat('ko-KR', { style: 'currency', currency, maximumFractionDigits: 6 })
+    priceFormatters.set(currency, formatter)
+  }
+  return formatter.format(amount)
+}
+
+// 외화 손익처럼 +/- 부호가 필요한 외화 금액. 53.85 → "+US$53.85"
+export function formatSignedPrice(amount: number, currency: string): string {
+  const text = formatPrice(Math.abs(amount), currency)
+  if (amount > 0) return `+${text}`
+  if (amount < 0) return `-${text}`
+  return text
+}
+
+const exchangeRateFormatter = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 4 })
+
+// 환율 (1 외화 = ? 원). 1350.5 → "1,350.5원"
+export function formatExchangeRate(rate: number): string {
+  return `${exchangeRateFormatter.format(rate)}원`
+}
+
+const dateTimeFormatter = new Intl.DateTimeFormat('ko-KR', {
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
+// 서버 시각(UTC, ISO 문자열) → 이 기기 시간대의 "2026년 12월 20일 오후 02:30".
+// 날짜만 있는 'YYYY-MM-DD'와 달리 시각까지 있는 값은 new Date()로 바로 읽어도 된다 (끝의 Z = UTC라는 표시).
+// Z나 +09:00 같은 시간대 표시가 없으면 브라우저가 로컬 시각으로 읽어 9시간 어긋나므로 Z를 붙인다
+export function formatDateTime(iso: string): string {
+  return dateTimeFormatter.format(parseServerDateTime(iso))
+}
+
+// 서버 시각(UTC ISO 문자열) → Date. 시간대 표시가 없으면 Z를 붙여 UTC로 읽는다 (formatDateTime 설명 참고).
+// "몇 분째"처럼 지금 시각과 빼야 할 때 쓴다 (AiMonthlyAnalysisCard)
+export function parseServerDateTime(iso: string): Date {
+  const hasZone = /(Z|[+-]\d{2}:\d{2})$/.test(iso)
+  return new Date(hasZone ? iso : `${iso}Z`)
+}

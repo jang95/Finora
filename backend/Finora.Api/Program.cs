@@ -9,6 +9,8 @@ using Finora.Api.Data;
 using Finora.Api.Data.Entities;
 using Finora.Api.Middleware;
 using Finora.Api.Services;
+using Finora.Api.Services.Ai;
+using Finora.Api.Services.MarketData;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -54,10 +56,50 @@ builder.Services.AddScoped<CategoryService>();
 builder.Services.AddScoped<TransactionService>();
 builder.Services.AddScoped<StatisticsService>();
 builder.Services.AddScoped<SavingService>();
+builder.Services.AddScoped<AccountService>();
+builder.Services.AddScoped<StockService>();
 builder.Services.AddScoped<DashboardLayoutService>();
+// AI 월간 분석 (결정 D38, D39) -----------------------------------------------------------
+// 설정은 Options("Ai")에서만 읽는다. 고른 공급자의 설정이 없으면 AI 분석만 꺼진다 (AiOptions 설명 참고)
+builder.Services.Configure<AiOptions>(builder.Configuration.GetSection(AiOptions.SectionName));
+// 로컬 Ollama 클라이언트 (typed HttpClient). 기본 제한 시간 100초를 끈다 — 분석 제한 시간은 AiReportService가 토큰으로 정한다
+builder.Services.AddHttpClient<OllamaAiAnalysisClient>(client =>
+{
+    client.Timeout = Timeout.InfiniteTimeSpan;
+    client.MaxResponseContentBufferSize = 5 * 1024 * 1024;
+});
+// Claude SDK 클라이언트는 앱 전체에서 하나 (AnthropicAiAnalysisClient 설명 참고)
+builder.Services.AddSingleton<AnthropicAiAnalysisClient>();
+// IAiAnalysisClient = 설정 Ai:Provider가 고른 구현. 람다(sp => ...)로 등록하면 실제로 필요할 때 그 자리에서 고른다
+//   → Provider가 Ollama면 Anthropic 클라이언트는 만들어지지도 않는다. interface로 받으므로 테스트는 가짜로 바꿔 끼운다
+builder.Services.AddScoped<IAiAnalysisClient>(sp =>
+    sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiOptions>>().Value.UsesAnthropic
+        ? sp.GetRequiredService<AnthropicAiAnalysisClient>()
+        : sp.GetRequiredService<OllamaAiAnalysisClient>());
+builder.Services.AddScoped<AiInputBuilder>();
+builder.Services.AddScoped<AiReportService>();
+// 뒤에서 분석 만들기 (결정 D39): 대기열(앱 전체에 하나) + 하나씩 처리하는 작업자 (AiGenerationWorker 설명 참고)
+builder.Services.AddSingleton<AiGenerationQueue>();
+builder.Services.AddHostedService<AiGenerationWorker>();
 // "지금 시각"을 알려주는 시계. 실제 서버는 진짜 시계, 테스트는 고정된 시각으로 바꿔 끼운다. (KoreaTime 참고)
 // AddSingleton: 앱 전체에서 하나만 만들어 같이 쓴다 (AddScoped는 요청마다 새로 만든다)
 builder.Services.AddSingleton(TimeProvider.System);
+
+// 외부 시세 API (결정 D37) ---------------------------------------------------------------
+// Options 패턴: 설정의 "MarketData" 묶음을 MarketDataOptions 클래스로 읽는다 (MarketDataOptions 설명 참고).
+// 인증키는 User Secrets(개발)·환경 변수(운영)에만 둔다. 없으면 자동 갱신을 건너뛴다
+builder.Services.Configure<MarketDataOptions>(builder.Configuration.GetSection(MarketDataOptions.SectionName));
+// AddHttpClient<T>: IHttpClientFactory를 통해 T 전용 HttpClient를 만들어 생성자에 넣어 준다 (typed HttpClient, DataGoKrClient 설명 참고).
+// 외부 서버가 응답하지 않을 때 무한정 기다리지 않게 30초에서 끊는다.
+// 인증키가 요청 주소(쿼리)에 들어가므로, 요청 주소를 남기는 HttpClient 기본 로그는 appsettings.json에서 Warning으로 낮춰 두었다
+// ("System.Net.Http.HttpClient": "Warning" — 요청마다 찍히는 Information 로그를 끈다)
+// MaxResponseContentBufferSize: 응답을 최대 20MB까지만 메모리에 받는다 (정상 응답은 1MB 안팎. 이상한 응답이 메모리를 다 쓰지 않게)
+builder.Services.AddHttpClient<DataGoKrClient>(ConfigureMarketHttpClient);
+builder.Services.AddHttpClient<KoreaEximClient>(ConfigureMarketHttpClient);
+builder.Services.AddScoped<MarketDataRefresher>();
+builder.Services.AddScoped<MarketDataService>();
+// AddHostedService: 앱이 켜져 있는 동안 뒤에서 도는 작업(BackgroundService)을 등록한다 — 1시간마다 시세 갱신 확인
+builder.Services.AddHostedService<MarketDataRefreshService>();
 
 // 현재 사용자 (FinoraDbContext의 Global Query Filter가 사용). HttpContextAccessor가 있어야 요청 정보를 읽을 수 있다.
 builder.Services.AddHttpContextAccessor();
@@ -172,6 +214,12 @@ if (args is ["invite", ..])
     Environment.ExitCode = await InviteCommand.RunAsync(app.Services, args);
     return;
 }
+// "dotnet run --project Finora.Api -- market refresh" — 시세를 지금 받아 저장한다 (결정 D37, MarketCommand 참고)
+if (args is ["market", ..])
+{
+    Environment.ExitCode = await MarketCommand.RunAsync(app.Services, args);
+    return;
+}
 // "dotnet Finora.Api.dll migrate" — DB 구조(Migration) 적용 후 끝낸다. 운영 배포에서 쓴다 (MigrateCommand 참고)
 if (args is ["migrate"])
 {
@@ -231,3 +279,10 @@ app.MapFallback("/api/{**path}", () => Results.NotFound());
 app.MapFallbackToFile("index.html", spaFileOptions).AllowAnonymous();
 
 app.Run();
+
+// 시세 API HttpClient 공통 설정 (위 AddHttpClient 설명 참고). 지역 함수: Program.cs 안에서만 쓰는 작은 함수
+static void ConfigureMarketHttpClient(HttpClient client)
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.MaxResponseContentBufferSize = 20 * 1024 * 1024;
+}

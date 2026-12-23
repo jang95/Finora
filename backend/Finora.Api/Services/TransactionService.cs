@@ -17,7 +17,7 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
 
     public async Task<ServiceResult<TransactionResponse>> CreateAsync(SaveTransactionRequest request, CancellationToken cancellationToken)
     {
-        var error = await ValidateAsync(request, cancellationToken);
+        var error = await ValidateAsync(request, current: null, cancellationToken);
         if (error is not null) return error;
 
         var now = DateTime.UtcNow;
@@ -40,7 +40,7 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
         var transaction = await db.Transactions.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
         if (transaction is null) return ServiceResult<TransactionResponse>.NotFound();
 
-        var error = await ValidateAsync(request, cancellationToken);
+        var error = await ValidateAsync(request, transaction, cancellationToken);
         if (error is not null) return error;
 
         Apply(transaction, request, DateTime.UtcNow);
@@ -73,6 +73,7 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
             .Select(ToResponse)
             .ToListAsync(cancellationToken);
 
+        // 이체(결정 D34)는 목록에는 보이지만 SumOf가 수입·지출만 더하므로 합계에는 들어가지 않는다
         // 날짜별로 묶는다. 이미 최신 날짜순이라 GroupBy 결과도 최신 날짜순이다.
         // (한 달치 거래는 많아야 수백 건이라 DB에서 가져온 뒤 C#에서 묶는다)
         var days = transactions
@@ -138,7 +139,8 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
     // t.Category!.Name: 카테고리 이름을 JOIN으로 가져온다. (카테고리가 없으면 null)
     // internal: 같은 프로젝트(Finora.Api) 안에서만 쓸 수 있다. 대시보드의 최근 거래(StatisticsService)도 같은 변환을 쓴다.
     internal static readonly System.Linq.Expressions.Expression<Func<Transaction, TransactionResponse>> ToResponse =
-        t => new TransactionResponse(t.Id, t.Date, t.Type, t.CategoryId, t.Category!.Name, t.Amount, t.Memo);
+        t => new TransactionResponse(t.Id, t.Date, t.Type, t.CategoryId, t.Category!.Name, t.Amount, t.Memo, t.AccountId, t.Account!.Name,
+            t.ToAccountId, t.ToAccount!.Name);
 
     private async Task<TransactionResponse> GetResponseAsync(int id, CancellationToken cancellationToken) =>
         await db.Transactions.Where(t => t.Id == id).Select(ToResponse).SingleAsync(cancellationToken);
@@ -152,6 +154,8 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
         transaction.Date = request.Date!.Value;
         transaction.Type = request.Type!.Value;
         transaction.CategoryId = request.CategoryId;
+        transaction.AccountId = request.AccountId;
+        transaction.ToAccountId = request.ToAccountId;
         transaction.Amount = request.Amount!.Value;
         // 공백만 있는 메모는 저장하지 않는다(null)
         transaction.Memo = string.IsNullOrWhiteSpace(request.Memo) ? null : request.Memo.Trim();
@@ -159,11 +163,9 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
     }
 
     // [Required] 같은 표시로 검사할 수 없는 규칙을 확인한다. 문제가 없으면 null.
-    private async Task<ServiceResult<TransactionResponse>?> ValidateAsync(SaveTransactionRequest request, CancellationToken cancellationToken)
+    // current: 수정 중인 거래 (등록이면 null). 계좌가 바뀌었는지 비교하는 데 쓴다.
+    private async Task<ServiceResult<TransactionResponse>?> ValidateAsync(SaveTransactionRequest request, Transaction? current, CancellationToken cancellationToken)
     {
-        if (request.Type == TransactionType.Transfer)
-            return Invalid(nameof(request.Type), "이체는 계좌 기능이 추가된 뒤에 사용할 수 있습니다.");
-
         var amount = request.Amount!.Value;
         if (amount <= 0)
             return Invalid(nameof(request.Amount), "금액은 0보다 커야 합니다.");
@@ -172,6 +174,12 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
         // 소수 셋째 자리 이하가 있으면 거절한다 (DB는 소수 2자리까지 저장)
         if (amount != decimal.Round(amount, 2))
             return Invalid(nameof(request.Amount), "금액은 소수 둘째 자리까지 입력할 수 있습니다.");
+
+        if (request.Type == TransactionType.Transfer)
+            return await ValidateTransferAsync(request, current, cancellationToken);
+
+        if (request.ToAccountId is not null)
+            return Invalid(nameof(request.ToAccountId), "받는 계좌는 이체에서만 선택할 수 있습니다.");
 
         if (request.CategoryId is null)
             return Invalid(nameof(request.CategoryId), "카테고리를 선택하세요.");
@@ -188,7 +196,58 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
         if (categoryType != expected)
             return Invalid(nameof(request.CategoryId), "수입/지출 종류에 맞는 카테고리를 선택하세요.");
 
+        if (request.AccountId is null) return null;
+        if (await ValidateAccountAsync(request.AccountId.Value, nameof(request.AccountId), current, isTransfer: false, cancellationToken) is { } accountError)
+            return accountError;
+
+        // 저금 이자 수입은 돈이 저금 안에 쌓여 있다. 계좌에도 더하면 총자산(계좌 + 저금)에서 두 번 센다 (결정 D30)
+        if (request.AccountId != current?.AccountId && current is not null && await db.SavingEntries.AnyAsync(e => e.TransactionId == current.Id, cancellationToken))
+            return Invalid(nameof(SaveTransactionRequest.AccountId), "저금 이자는 저금에 쌓이는 돈이라 계좌를 연결할 수 없습니다.");
+        // 주식 배당 수입도 같다: 배당금은 이미 증권 계좌 예수금에 들어가 있다 (결정 D31)
+        if (request.AccountId != current?.AccountId && current is not null && await db.StockTrades.AnyAsync(t => t.TransactionId == current.Id, cancellationToken))
+            return Invalid(nameof(SaveTransactionRequest.AccountId), "주식 배당은 증권 계좌 예수금에 이미 들어가서 계좌를 연결할 수 없습니다.");
         return null;
+    }
+
+    // 이체(내 계좌 간 이동, 결정 D34): 보내는 계좌·받는 계좌가 모두 내 계좌이고 서로 달라야 한다. 카테고리는 없다
+    // (이체는 수입도 지출도 아니라서 가계부·통계 합계에 들어가지 않는다)
+    private async Task<ServiceResult<TransactionResponse>?> ValidateTransferAsync(SaveTransactionRequest request, Transaction? current, CancellationToken cancellationToken)
+    {
+        if (request.CategoryId is not null)
+            return Invalid(nameof(request.CategoryId), "이체에는 카테고리를 선택하지 않습니다.");
+        if (request.AccountId is null)
+            return Invalid(nameof(request.AccountId), "보내는 계좌를 선택하세요.");
+        if (request.ToAccountId is null)
+            return Invalid(nameof(request.ToAccountId), "받는 계좌를 선택하세요.");
+        if (request.AccountId == request.ToAccountId)
+            return Invalid(nameof(request.ToAccountId), "보내는 계좌와 받는 계좌가 같습니다.");
+
+        // 저금 이자·주식 배당으로 함께 기록한 수입은 저금·주식 화면이 관리한다. 이체로 바꾸면 그쪽 기록과 어긋난다
+        if (current is not null
+            && (await db.SavingEntries.AnyAsync(e => e.TransactionId == current.Id, cancellationToken)
+                || await db.StockTrades.AnyAsync(t => t.TransactionId == current.Id, cancellationToken)))
+            return Invalid(nameof(request.Type), "저금 이자·주식 배당으로 기록한 거래는 이체로 바꿀 수 없습니다.");
+
+        return await ValidateAccountAsync(request.AccountId.Value, nameof(request.AccountId), current, isTransfer: true, cancellationToken)
+            ?? await ValidateAccountAsync(request.ToAccountId.Value, nameof(request.ToAccountId), current, isTransfer: true, cancellationToken);
+    }
+
+    // 고른 계좌가 "내 계좌"이고 사용 중인지 확인한다. field: 오류를 붙일 입력칸 이름 (보내는 계좌 / 받는 계좌)
+    private async Task<ServiceResult<TransactionResponse>?> ValidateAccountAsync(int accountId, string field, Transaction? current, bool isTransfer, CancellationToken cancellationToken)
+    {
+        // 이 거래에 이미 연결된 계좌면 통과시킨다.
+        // (사용 안 함으로 바꾼 계좌의 옛 거래도 메모·금액은 고칠 수 있어야 한다)
+        // 받는 계좌(ToAccountId)는 "이체를 이체로 고칠 때"만 인정한다 — 보내는·받는 계좌를 서로 바꾸는 경우.
+        // 이체를 지출로 바꾸면서 옛 받는 계좌(사용 안 함)를 새로 고르는 것은 막는다
+        if (current is not null
+            && (accountId == current.AccountId
+                || (isTransfer && current.Type == TransactionType.Transfer && accountId == current.ToAccountId)))
+            return null;
+
+        // 새로 고른 계좌는 "내 계좌"이고 사용 중이어야 한다 (저금 기록과 같은 규칙, AccountService.SelectableErrorAsync)
+        return await AccountService.SelectableErrorAsync(db, accountId, cancellationToken) is { } message
+            ? Invalid(field, message)
+            : null;
     }
 
     private static ServiceResult<TransactionResponse> Invalid(string field, string message) =>

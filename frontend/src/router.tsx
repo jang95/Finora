@@ -13,6 +13,7 @@ import SavingDetailPage from './pages/SavingDetailPage'
 import SavingsPage from './pages/SavingsPage'
 import SettingsPage from './pages/SettingsPage'
 import StatisticsPage from './pages/StatisticsPage'
+import StockDetailPage from './pages/StockDetailPage'
 import TransactionsPage from './pages/TransactionsPage'
 import { getMe } from './services/authService'
 
@@ -63,6 +64,7 @@ export const router = createBrowserRouter([
       { path: '/savings/:id', Component: SavingDetailPage },
       { path: '/assets', Component: AssetsPage },
       { path: '/investments', Component: InvestmentsPage },
+      { path: '/investments/:id', Component: StockDetailPage },
       { path: '/statistics', Component: StatisticsPage },
       { path: '/settings', Component: SettingsPage },
     ],

@@ -1,16 +1,18 @@
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { ArrowDownLeft, ArrowUpRight, Wallet, type LucideIcon } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, Wallet, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import MoneyText from '@/components/common/MoneyText'
 import PeriodPicker from '@/components/common/PeriodPicker'
 import SavingsSummaryCard from '@/components/saving/SavingsSummaryCard'
+import InvestmentSummaryCard from '@/components/stock/InvestmentSummaryCard'
 import TransactionRow from '@/components/transaction/TransactionRow'
 import CategoryDonutWidget from '@/components/statistics/CategoryDonutWidget'
 import MonthlyTotalsWidget from '@/components/statistics/MonthlyTotalsWidget'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
+import { accountsQueryKey, assetSummaryQueryKey, getAccounts, getAssetSummary } from '@/services/assetService'
 import { dashboardQueryKey, getDashboardSummary } from '@/services/dashboardService'
 import { getPeriodSummary, periodSummaryQueryKey } from '@/services/statisticsService'
 import { formatDate } from '@/utils/format'
@@ -38,10 +40,19 @@ function DashboardPage() {
     placeholderData: keepPreviousData,
   })
 
+  // 계좌 기준 총자산 (결정 D17 ②, D36): 자산 화면과 같은 queryKey라 캐시를 같이 쓰고,
+  // 계좌·거래·저금·주식을 바꾼 화면이 ['accounts']를 invalidate하면 여기도 새로 불러온다. 기간과 상관없는 "오늘" 값이다
+  const assetSummaryQuery = useQuery({ queryKey: assetSummaryQueryKey, queryFn: getAssetSummary })
+  // 계좌가 있는지 보려고 목록도 부른다 (잔액이 0원인 계좌만 있어도 "계좌 기준" 카드를 보여준다)
+  const accountsQuery = useQuery({ queryKey: accountsQueryKey, queryFn: getAccounts })
+
   const dashboard = dashboardQuery.data
   const summary = summaryQuery.data
+  const assetSummary = assetSummaryQuery.data
+  const accounts = accountsQuery.data
 
   // 불러오기 실패 (서버 꺼짐 등). ?? : 앞의 값이 null/undefined면 뒤의 값
+  // 계좌 쪽 실패는 여기 넣지 않는다: 대표 카드만 가계부 기준으로 돌아가고 나머지 대시보드는 그대로 보인다
   const loadError = dashboardQuery.error ?? summaryQuery.error
   if (loadError) {
     return (
@@ -53,9 +64,29 @@ function DashboardPage() {
 
   // 조기 반환: 데이터가 오기 전(undefined)이면 로딩 문구.
   // 이 if 아래에서는 TypeScript가 둘 다 undefined가 아니라고 인식한다 (타입 좁히기).
-  if (dashboard === undefined || summary === undefined) {
+  // 계좌 쪽은 "불러오는 중"일 때만 기다린다: 먼저 가계부 숫자를 크게 보여줬다가 계좌 숫자로 바뀌면 대표 숫자가 깜빡여서 헷갈린다.
+  // 실패했으면(isError) 기다리지 않고 아래에서 가계부 기준 카드로 그린다
+  const isAssetPending =
+    (assetSummaryQuery.isPending && !assetSummaryQuery.isError) || (accountsQuery.isPending && !accountsQuery.isError)
+  if (dashboard === undefined || summary === undefined || isAssetPending) {
     return <p className="text-muted-foreground">불러오는 중...</p>
   }
+
+  // 계좌·저금·주식 중 하나라도 있으면 대표 숫자를 계좌 기준 총자산(자산 화면과 같은 값)으로 바꾼다 (결정 D36).
+  // 하나도 없거나 계좌 쪽을 불러오지 못했으면 지금까지처럼 가계부 기준 총자산을 크게 보여준다
+  const hasAssets =
+    assetSummary !== undefined &&
+    accounts !== undefined &&
+    (accounts.length > 0 || assetSummary.savingTotal !== 0 || assetSummary.stockTotal !== 0)
+  // 대표 숫자 아래 작은 나눔. 0원인 항목은 빼서 줄을 짧게 둔다
+  // filter((part) => ...): 조건이 true인 것만 남긴 새 배열 (C# LINQ의 Where)
+  const assetParts = assetSummary
+    ? [
+        { name: '계좌', amount: assetSummary.accountTotal },
+        { name: '저금', amount: assetSummary.savingTotal },
+        { name: '주식', amount: assetSummary.stockTotal },
+      ].filter((part) => part.amount !== 0)
+    : []
 
   return (
     <div className="flex flex-col gap-6">
@@ -81,23 +112,68 @@ function DashboardPage() {
             한 화면에 진하게 칠한 강조는 이것 하나만 둔다 (시선이 한 곳에 모이도록) */}
         {/* 다크 모드에서는 밝은 파랑 덩어리가 너무 튀어서, 파랑을 20%만 깐 어두운 카드 + 일반 글자색으로 바꾼다 */}
         <Card className="col-span-2 bg-primary text-primary-foreground ring-0 dark:bg-primary/20 dark:text-foreground dark:ring-1 dark:ring-primary/30">
-          <CardHeader>
-            {/* 가계부 기준: 기간 마지막 날까지 모든 거래의 수입 − 지출 (결정 D17) */}
-            <CardDescription className="flex items-center gap-1.5 font-medium text-primary-foreground dark:text-foreground">
-              <Wallet className="size-4" aria-hidden="true" />
-              총자산 (가계부 기준)
-            </CardDescription>
-            <CardTitle className="text-3xl font-bold tracking-tight sm:text-4xl">
-              <MoneyText amount={summary.totalAssets} />
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
-            <span>
-              {/* 기간 합계(수입 − 지출). 색 없이 부호만: 파란 바탕 위에서 초록·빨강은 잘 안 보인다 */}
-              이번 기간 합계 <MoneyText amount={summary.balance} signed className="font-semibold" />
-            </span>
-            <span>{formatDate(summary.to)} 기준</span>
-          </CardContent>
+          {/* hasAssets가 true인 쪽에서는 assetSummary가 있다고 TypeScript가 안다 (const에 담은 조건도 타입 좁히기에 쓰인다) */}
+          {hasAssets ? (
+            <>
+              {/* 계좌 기준: 계좌 잔액 + 저금 + 주식 평가금액 (결정 D17 ②, D30, D31). 기간과 상관없이 오늘 기준 */}
+              <CardHeader>
+                <CardDescription className="flex items-center gap-1.5 font-medium text-primary-foreground dark:text-foreground">
+                  <Wallet className="size-4" aria-hidden="true" />
+                  총자산 (오늘 기준)
+                </CardDescription>
+                <CardTitle className="text-3xl font-bold tracking-tight sm:text-4xl">
+                  <MoneyText amount={assetSummary.totalAssets} />
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-2 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                  {/* 계좌·저금·주식 나눔. 색 없이 글자만: 파란 바탕 위에서는 색 글자가 잘 안 보인다 */}
+                  <span className="flex flex-wrap gap-x-3 gap-y-1">
+                    {assetParts.map((part) => (
+                      <span key={part.name}>
+                        {part.name} <MoneyText amount={part.amount} className="font-semibold" />
+                      </span>
+                    ))}
+                  </span>
+                  <Link to="/assets" className="inline-flex items-center font-medium underline-offset-4 hover:underline">
+                    자산 보기
+                    <ChevronRight className="size-4" aria-hidden="true" />
+                  </Link>
+                </div>
+                {/* 가계부 기준 총자산(수입 − 지출 누적)도 남긴다. 계좌 기준과 숫자가 다른 이유가 보이도록 이름에 기준을 붙인다 */}
+                {/* 위 숫자는 "오늘", 이 줄은 "고른 기간의 끝"까지라 날짜 대신 기간이라고 적는다 (날짜가 두 개 보이면 헷갈린다).
+                    break-keep: 한국어를 낱말 중간에서 끊지 않는다 */}
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-primary-foreground/25 pt-2 break-keep opacity-90 dark:border-foreground/15">
+                  <span>
+                    가계부 기준 누적 <MoneyText amount={summary.totalAssets} className="font-semibold" /> (이번 기간 끝까지)
+                  </span>
+                  <span>
+                    이번 기간 합계 <MoneyText amount={summary.balance} signed className="font-semibold" />
+                  </span>
+                </div>
+              </CardContent>
+            </>
+          ) : (
+            <>
+              <CardHeader>
+                {/* 가계부 기준: 기간 마지막 날까지 모든 거래의 수입 − 지출 (결정 D17). 계좌·저금·주식이 없을 때만 대표 숫자 */}
+                <CardDescription className="flex items-center gap-1.5 font-medium text-primary-foreground dark:text-foreground">
+                  <Wallet className="size-4" aria-hidden="true" />
+                  총자산 (가계부 기준)
+                </CardDescription>
+                <CardTitle className="text-3xl font-bold tracking-tight sm:text-4xl">
+                  <MoneyText amount={summary.totalAssets} />
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
+                <span>
+                  {/* 기간 합계(수입 − 지출). 색 없이 부호만: 파란 바탕 위에서 초록·빨강은 잘 안 보인다 */}
+                  이번 기간 합계 <MoneyText amount={summary.balance} signed className="font-semibold" />
+                </span>
+                <span>{formatDate(summary.to)} 기준</span>
+              </CardContent>
+            </>
+          )}
         </Card>
 
         <StatCard label="수입" icon={ArrowDownLeft} tone="income" amount={summary.income} />
@@ -105,6 +181,8 @@ function DashboardPage() {
       </div>
 
       <SavingsSummaryCard period={period} />
+      {/* 주식이 없으면 그리지 않는다 (InvestmentSummaryCard 설명 참고) */}
+      <InvestmentSummaryCard />
 
       <div className="grid min-w-0 gap-4 lg:grid-cols-2">
         <CategoryDonutWidget period={period} />
@@ -115,7 +193,6 @@ function DashboardPage() {
         {/* CardAction: 카드 제목 줄의 오른쪽 끝 자리 (shadcn Card 구성 요소) */}
         <CardHeader className="border-b pb-4">
           <CardTitle className="text-base font-semibold">최근 거래</CardTitle>
-          {/* 계좌 기준 총자산은 계좌 기능(Phase 8)이 생기면 위 카드에 추가한다 (결정 D16, D17) */}
           <CardAction>
             <Button variant="link" size="sm" className="h-auto p-0" asChild>
               <Link to="/transactions">전체 보기</Link>

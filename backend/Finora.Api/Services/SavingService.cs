@@ -19,7 +19,6 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
 {
     // 이자를 가계부 수입으로 기록할 때 기본으로 쓰는 카테고리 (DefaultCategories, Migration AddSavings가 만든 수입 대분류)
     private const string InterestCategoryName = "이자";
-    private const decimal DefaultTaxRate = 15.4m;
     // 예금자보호 한도: 금융기관 한 곳당 원금 + 이자 합쳐 1억 원 (2025년 9월부터)
     private const decimal DepositProtectionLimit = 100_000_000m;
     private const string OpeningMessage = "기존 금액은 저금 등록·수정에서 입력하세요.";
@@ -64,7 +63,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
 
     public async Task<ServiceResult<SavingResponse>> CreateAsync(SaveSavingRequest request, CancellationToken cancellationToken)
     {
-        if (ValidateSaving(request) is { } error)
+        if (ValidateSaving(request, KoreaTime.Today(time), previousStart: null) is { } error)
             return ServiceResult<SavingResponse>.Invalid(error.Field, error.Message);
 
         var now = DateTime.UtcNow;
@@ -110,7 +109,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         // 종류가 바뀌면 이미 들어간 기록이 규칙에 맞지 않을 수 있다 (예: 자유저금의 출금 기록 → 적금)
         if (request.Kind != saving.Kind)
             return ServiceResult<SavingResponse>.Invalid(nameof(request.Kind), "저금 종류는 바꿀 수 없습니다.");
-        if (ValidateSaving(request) is { } error)
+        if (ValidateSaving(request, KoreaTime.Today(time), previousStart: saving.StartDate) is { } error)
             return ServiceResult<SavingResponse>.Invalid(error.Field, error.Message);
 
         var now = DateTime.UtcNow;
@@ -157,7 +156,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         var status = request.Status!.Value;
         if (status == SavingStatus.Completed && saving.Kind != SavingKind.Free
             && await BalanceAsync(id, exceptEntryId: null, cancellationToken) > 0)
-            return ServiceResult<SavingResponse>.Conflict("적금·예금은 만기 수령 또는 중도해지로 완료하세요.");
+            return ServiceResult<SavingResponse>.Conflict("적금·예금·청약은 만기 수령 또는 해지로 완료하세요.");
 
         saving.Status = status;
         saving.UpdatedAt = DateTime.UtcNow;
@@ -194,9 +193,14 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         if (type == SavingEntryType.Opening)
             return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), OpeningMessage);
         if (type == SavingEntryType.Withdrawal && saving.Kind != SavingKind.Free)
-            return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), "적금·예금은 출금할 수 없습니다. 만기 수령 또는 중도해지를 사용하세요.");
+            return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), "적금·예금·청약은 출금할 수 없습니다. 만기 수령 또는 해지를 사용하세요.");
+        // 청약 이자는 해지할 때 한꺼번에 받는다. 중간에 이자 기록을 넣으면 "해지 시" 계산과 겹쳐 이자가 두 번 잡힌다 (결정 D33)
+        if (type == SavingEntryType.Interest && saving.Kind == SavingKind.Housing)
+            return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), "청약 이자는 해지할 때 기록합니다.");
         if (ValidateEntry(saving, request) is { } error)
             return ServiceResult<SavingEntryResponse>.Invalid(error.Field, error.Message);
+        if (await AccountErrorAsync(type, request.AccountId, currentAccountId: null, cancellationToken) is { } accountError)
+            return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.AccountId), accountError);
 
         if (saving.Status != SavingStatus.Active)
             return ServiceResult<SavingEntryResponse>.Conflict("진행 중인 저금에만 기록할 수 있습니다.");
@@ -243,6 +247,8 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Type), "기록 종류는 바꿀 수 없습니다. 지우고 다시 입력하세요.");
         if (ValidateEntry(entry.Saving, request) is { } error)
             return ServiceResult<SavingEntryResponse>.Invalid(error.Field, error.Message);
+        if (await AccountErrorAsync(entry.Type, request.AccountId, entry.AccountId, cancellationToken) is { } accountError)
+            return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.AccountId), accountError);
         if (entry.Type == SavingEntryType.Withdrawal
             && request.Amount!.Value > await BalanceAsync(savingId, exceptEntryId: entryId, cancellationToken))
             return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Amount), "현재 금액보다 많이 뺄 수 없습니다.");
@@ -289,9 +295,9 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         return ServiceResult<bool>.Ok(true);
     }
 
-    // 만기 수령·중도해지 (적금·예금). 한 번에 처리한다:
+    // 만기 수령·중도해지 (적금·예금), 해지 (청약). 한 번에 처리한다:
     //   ① 받은 이자가 있으면 이자 기록 (+ 가계부 수입)
-    //   ② 남은 금액 전부를 출금 기록 (메모 "만기 수령" / "중도해지")
+    //   ② 남은 금액 전부를 출금 기록 (메모 "만기 수령" / "중도해지" / 청약은 "해지"). 계좌를 골랐으면 이 출금에만 연결한다 (결정 D35)
     //   ③ 상태를 완료로
     // 모두 SaveChanges 한 번이라 중간에 실패하면 아무것도 저장되지 않는다.
     public async Task<ServiceResult<SavingDetailResponse>> CloseAsync(int id, CloseSavingRequest request, CancellationToken cancellationToken)
@@ -307,14 +313,19 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             return ServiceResult<SavingDetailResponse>.Invalid(nameof(request.Interest), "이자는 0 이상이어야 합니다.");
         if (interest > 0 && AmountError(interest) is { } amountError)
             return ServiceResult<SavingDetailResponse>.Invalid(nameof(request.Interest), amountError);
+        // 받은 돈이 들어간 계좌 (선택, 결정 D35). 새로 고르는 것이라 기록 입력과 같은 검사(내 계좌 + 사용 중)
+        if (await AccountErrorAsync(SavingEntryType.Withdrawal, request.AccountId, currentAccountId: null, cancellationToken) is { } accountError)
+            return ServiceResult<SavingDetailResponse>.Invalid(nameof(request.AccountId), accountError);
 
         if (saving.Kind == SavingKind.Free)
             return ServiceResult<SavingDetailResponse>.Conflict("자유저금은 출금한 뒤 상태를 완료로 바꾸세요.");
         if (saving.Status != SavingStatus.Active)
-            return ServiceResult<SavingDetailResponse>.Conflict("진행 중인 저금만 만기 수령·중도해지할 수 있습니다.");
+            return ServiceResult<SavingDetailResponse>.Conflict("진행 중인 저금만 만기 수령·해지할 수 있습니다.");
 
         var now = DateTime.UtcNow;
-        var label = request.Type == SavingCloseType.Maturity ? "만기 수령" : "중도해지";
+        // 청약은 만기가 없어서 어떤 방법이든 "해지"로 기록한다 (중도해지 금리 불이익도 없다)
+        var label = saving.Kind == SavingKind.Housing ? "해지"
+            : request.Type == SavingCloseType.Maturity ? "만기 수령" : "중도해지";
         var balance = await BalanceAsync(id, exceptEntryId: null, cancellationToken);
 
         if (interest > 0)
@@ -345,7 +356,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             db.SavingEntries.Add(new SavingEntry
             {
                 UserId = saving.UserId, SavingId = id, Type = SavingEntryType.Withdrawal, CreatedAt = now, UpdatedAt = now,
-                Date = date, Amount = balance, Memo = label,
+                Date = date, Amount = balance, Memo = label, AccountId = request.AccountId,
             });
         }
 
@@ -411,8 +422,9 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             .SumAsync(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount, cancellationToken);
 
         // 금융기관별 현재 금액 (오늘 기준, 기간과 무관). 탐색 속성 e.Saving.BankName → SQL JOIN
+        // 청약은 예금자보호 대상이 아니라(주택도시기금, 정부 관리) 합계에서 뺀다 (결정 D33)
         var banks = await db.SavingEntries
-            .Where(e => e.Saving.BankName != null)
+            .Where(e => e.Saving.BankName != null && e.Saving.Kind != SavingKind.Housing)
             .GroupBy(e => e.Saving.BankName!)
             .Select(g => new { BankName = g.Key, Balance = g.Sum(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount) })
             .ToListAsync(cancellationToken);
@@ -454,16 +466,17 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             var balance = list.Sum(e => e.Type == SavingEntryType.Withdrawal ? -e.Amount : e.Amount);
             return new SavingResponse(
                 s.Id, s.Name, s.Kind, s.BankName, s.TargetAmount, s.StartDate, s.MaturityDate, s.InterestRate,
-                s.InterestMethod, s.TaxRate, s.PaymentType, s.PlannedAmount, s.Status, s.Memo,
+                s.InterestMethod, s.TaxType, s.IsHighIncome, s.IsYouthHousing, s.TaxRate, s.PaymentType, s.PlannedAmount, s.Status, s.Memo,
                 balance, SavingCalculator.Calculate(s, list, today));
         }).ToList();
     }
 
-    // 기록 → 응답 DTO. 연결된 거래가 있으면 그 카테고리 Id·이름을 JOIN으로 가져온다 (없으면 null)
+    // 기록 → 응답 DTO. 연결된 거래가 있으면 그 카테고리 Id·이름을, 연결된 계좌가 있으면 계좌 이름을 JOIN으로 가져온다 (없으면 null)
     private static IQueryable<SavingEntryResponse> ToEntryResponses(IQueryable<SavingEntry> entries) =>
         entries.Select(e => new SavingEntryResponse(
             e.Id, e.Date, e.Type, e.Amount, e.Memo, e.TransactionId,
-            e.Transaction!.CategoryId, e.Transaction.Category!.Name));
+            e.Transaction!.CategoryId, e.Transaction.Category!.Name,
+            e.AccountId, e.Account!.Name));
 
     private async Task<SavingResponse> GetResponseAsync(int id, CancellationToken cancellationToken) =>
         (await LoadResponsesAsync(db.Savings.Where(s => s.Id == id), cancellationToken)).Single();
@@ -523,13 +536,21 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
     {
         saving.Name = request.Name.Trim();
         saving.BankName = Clean(request.BankName);
-        saving.TargetAmount = saving.Kind == SavingKind.Free ? request.TargetAmount : null;
+        var isHousing = saving.Kind == SavingKind.Housing;
+        // 목표 금액: 자유저금, 청약(선택 — 예: 민영주택 청약 예치기준금액)
+        saving.TargetAmount = saving.Kind == SavingKind.Free || isHousing ? request.TargetAmount : null;
         saving.StartDate = request.StartDate!.Value;
-        saving.MaturityDate = request.MaturityDate;
-        saving.InterestRate = request.InterestRate;
-        // ??: 왼쪽이 null이면 오른쪽 값. 비우면 단리, 일반과세 15.4%
+        // 청약은 만기가 없고, 금리는 정부 고시 구간 금리로 계산한다 → 만기일·연이율을 저장하지 않는다 (결정 D33)
+        saving.MaturityDate = isHousing ? null : request.MaturityDate;
+        saving.InterestRate = isHousing ? null : request.InterestRate;
+        saving.IsYouthHousing = isHousing && request.IsYouthHousing == true;
+        // ??: 왼쪽이 null이면 오른쪽 값. 비우면 단리, 일반과세
         saving.InterestMethod = request.InterestMethod ?? InterestMethod.Simple;
-        saving.TaxRate = request.TaxRate ?? DefaultTaxRate;
+        saving.TaxType = request.TaxType ?? SavingTaxType.General;
+        // 소득 구분은 상호금융 저율과세에서만 의미가 있다. 다른 유형이면 false로 맞춰 둔다
+        saving.IsHighIncome = saving.TaxType == SavingTaxType.MutualLowRate && request.IsHighIncome == true;
+        // 세율은 가입일 기준으로 계산해 저장한다 → 가입일을 고치면 세율도 다시 계산된다 (결정 D32)
+        saving.TaxRate = SavingTaxRules.Rate(saving.TaxType, saving.StartDate, saving.IsHighIncome);
         saving.PaymentType = saving.Kind == SavingKind.Installment ? request.PaymentType : null;
         saving.PlannedAmount = saving.Kind == SavingKind.Deposit ? null : request.PlannedAmount;
         saving.Memo = Clean(request.Memo);
@@ -541,6 +562,8 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         entry.Date = request.Date!.Value;
         entry.Amount = request.Amount!.Value;
         entry.Memo = Clean(request.Memo);
+        // 이자에는 AccountErrorAsync가 계좌를 막으므로 여기 오는 값은 항상 null이다
+        entry.AccountId = request.AccountId;
         entry.UpdatedAt = now;
     }
 
@@ -550,7 +573,8 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
     // 저금 입력값 확인 (종류별 필수 칸 등). 문제가 없으면 null.
     // 반환 타입 (string Field, string Message)?: 이름 붙은 튜플 + "?" → "오류 한 건 또는 없음".
     // 호출하는 쪽은 `if (ValidateSaving(request) is { } error)`로 "null이 아니면 error라는 이름으로 받기"를 한다 (속성 패턴)
-    private static (string Field, string Message)? ValidateSaving(SaveSavingRequest request)
+    // previousStart: 수정할 때 원래 가입일. 이미 미래 가입일로 저장된 저금은 가입일을 그대로 두면 다른 칸을 고칠 수 있게 한다
+    private static (string Field, string Message)? ValidateSaving(SaveSavingRequest request, DateOnly today, DateOnly? previousStart)
     {
         if (request.Name.Trim() == "")
             return (nameof(request.Name), "저금 이름을 입력하세요.");
@@ -558,12 +582,20 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         var kind = request.Kind!.Value;
         var start = request.StartDate!.Value;
 
+        // 가입일(시작일)은 오늘까지만. 아직 가입하지 않은 저금은 등록하지 않는다 (기록 날짜도 가입일 이후만 받는다)
+        if (start > today && start != previousStart)
+            return (nameof(request.StartDate), "가입일은 오늘보다 뒤일 수 없습니다.");
+        // 청약(주택도시기금)은 상호금융 예탁금이 아니라 저율과세 대상이 아니다
+        if (kind == SavingKind.Housing && request.TaxType == SavingTaxType.MutualLowRate)
+            return (nameof(request.TaxType), "청약은 상호금융 저율과세를 고를 수 없습니다.");
+
         if (kind == SavingKind.Free)
         {
             if (request.MaturityDate is { } targetDate && targetDate <= start)
                 return (nameof(request.MaturityDate), "목표일은 시작일보다 뒤여야 합니다.");
         }
-        else
+        // 적금·예금만 만기일·연이율 필수. 청약은 받지 않는다 (보내도 저장하지 않음, Apply)
+        else if (kind != SavingKind.Housing)
         {
             if (request.MaturityDate is null)
                 return (nameof(request.MaturityDate), "만기일을 입력하세요.");
@@ -575,8 +607,6 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
 
         if (request.InterestRate is { } rate && (rate < 0 || rate > 100 || rate != decimal.Round(rate, 3)))
             return (nameof(request.InterestRate), "연이율은 0~100 사이, 소수 셋째 자리까지 입력하세요.");
-        if (request.TaxRate is { } tax && (tax < 0 || tax > 100 || tax != decimal.Round(tax, 2)))
-            return (nameof(request.TaxRate), "세율은 0~100 사이, 소수 둘째 자리까지 입력하세요.");
 
         if (kind == SavingKind.Installment)
         {
@@ -588,7 +618,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
                     request.PaymentType == SavingPaymentType.Fixed ? "월 납입액을 입력하세요." : "첫 주 금액을 입력하세요.");
         }
 
-        if (kind == SavingKind.Free && request.TargetAmount is { } target && AmountError(target) is { } targetError)
+        if (kind is SavingKind.Free or SavingKind.Housing && request.TargetAmount is { } target && AmountError(target) is { } targetError)
             return (nameof(request.TargetAmount), targetError);
         if (kind != SavingKind.Deposit && request.PlannedAmount is { } planned && AmountError(planned) is { } plannedError)
             return (nameof(request.PlannedAmount), plannedError);
@@ -607,6 +637,18 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         if (request.Date!.Value < saving.StartDate)
             return (nameof(request.Date), "날짜는 시작일(가입일) 이후여야 합니다.");
         return null;
+    }
+
+    // 입금·출금에 고른 계좌 확인 (결정 D35). 문제가 없으면 null.
+    // - 기록에 이미 연결된 계좌를 그대로 두면 통과 (사용 안 함으로 바꾼 계좌의 옛 기록도 금액·메모는 고칠 수 있게. 거래와 같은 규칙)
+    // - 이자에는 계좌를 연결하지 않는다: 이자는 저금 안에 쌓이는 돈이라 계좌에도 더하면 총자산에서 두 번 센다 (결정 D30)
+    // - 새로 고른 계좌는 내 계좌 + 사용 중 (AccountService.SelectableErrorAsync, 거래와 같은 헬퍼). 증권 계좌도 된다
+    private async Task<string?> AccountErrorAsync(SavingEntryType type, int? accountId, int? currentAccountId, CancellationToken cancellationToken)
+    {
+        if (accountId is null || accountId == currentAccountId) return null;
+        if (type is not (SavingEntryType.Deposit or SavingEntryType.Withdrawal))
+            return "계좌는 입금·출금에서만 선택할 수 있습니다.";
+        return await AccountService.SelectableErrorAsync(db, accountId.Value, cancellationToken);
     }
 
     // 금액 공통 규칙 (TransactionService.ValidateAsync와 같다). 문제가 없으면 null

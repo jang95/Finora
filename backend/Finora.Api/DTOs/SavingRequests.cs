@@ -32,7 +32,14 @@ public record SaveSavingRequest(
 
     InterestMethod? InterestMethod,
 
-    decimal? TaxRate,
+    // 과세 유형 (비우면 일반과세). 세율은 직접 받지 않고 유형·가입일·IsHighIncome으로 계산한다 (SavingTaxRules, 결정 D32)
+    SavingTaxType? TaxType,
+
+    // 상호금융 저율과세에서만: 총급여 7천만 원 초과(농어민 조합원 아님)면 true. 다른 유형에서는 보내도 false로 저장
+    bool? IsHighIncome,
+
+    // 청약에서만: 청년 주택드림 청약통장이면 true (우대금리 계산, 결정 D33). 다른 종류는 false로 저장
+    bool? IsYouthHousing,
 
     SavingPaymentType? PaymentType,
 
@@ -53,6 +60,7 @@ public record UpdateSavingStatusRequest(
 // RecordAsIncome, CategoryId는 이자(Interest)일 때만 쓴다:
 //   RecordAsIncome — 가계부 수입으로도 기록할지 (비우면 켬, 결정 D24)
 //   CategoryId — 그 수입의 카테고리. 비우면 내 "이자" 수입 카테고리
+// AccountId는 입금(Deposit)·출금(Withdrawal)일 때만 쓴다 (선택, 결정 D35): 입금은 이 계좌에서 꺼낸 돈, 출금은 이 계좌로 보낸 돈
 public record SaveSavingEntryRequest(
     [Required(ErrorMessage = "날짜를 입력하세요.")]
     DateOnly? Date,
@@ -68,7 +76,9 @@ public record SaveSavingEntryRequest(
 
     bool? RecordAsIncome,
 
-    int? CategoryId);
+    int? CategoryId,
+
+    int? AccountId);
 
 // 적금·예금을 끝내는 방법. Maturity = 만기 수령, Cancel = 중도해지
 // (DB에 따로 저장하지 않는다. 만들어지는 출금 기록의 메모로 남는다)
@@ -80,6 +90,7 @@ public enum SavingCloseType
 
 // POST /api/savings/{id}/close 요청 — 만기 수령·중도해지.
 // Interest: 실제로 받은 이자(세후). 있으면 이자 기록(+ 가계부 수입)을 만들고, 그다음 남은 금액 전부를 출금으로 기록한다.
+// AccountId: 받은 돈이 들어간 내 계좌 (선택, 결정 D35). 만들어지는 출금 기록에만 연결한다 (이자 기록은 계좌 없음)
 public record CloseSavingRequest(
     [Required(ErrorMessage = "만기 수령/중도해지를 선택하세요.")]
     SavingCloseType? Type,
@@ -91,7 +102,9 @@ public record CloseSavingRequest(
 
     bool? RecordInterestAsIncome,
 
-    int? CategoryId);
+    int? CategoryId,
+
+    int? AccountId);
 
 // GET /api/savings/opening-estimate 쿼리 값. 아직 저장 전인 등록 폼의 값으로 계산하므로 저금 Id 없이 받는다.
 // [FromQuery]: 주소의 ?paymentType=Fixed&plannedAmount=300000… 를 이 record의 속성에 채운다

@@ -43,6 +43,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { TONE_CLASSES, type Tone } from '@/lib/tones'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/services/api'
+import { accountsQueryKey, getAccounts } from '@/services/assetService'
 import {
   addSavingEntry,
   closeSaving,
@@ -62,6 +63,7 @@ import {
   ENTRY_TYPE_LABELS,
   PAYMENT_TYPE_LABELS,
   SAVING_KIND_LABELS,
+  TAX_TYPE_LABELS,
   type CloseSavingInput,
   type Saving,
   type SavingEntry,
@@ -113,12 +115,17 @@ function SavingDetailPage() {
     enabled: bankName !== undefined && detailQuery.data !== undefined && detailQuery.data.saving.balance > 0,
   })
 
+  // 입금·출금에 연결할 계좌 목록 (결정 D35). 자산·가계부 화면과 같은 queryKey라 캐시를 같이 쓴다
+  const accountsQuery = useQuery({ queryKey: accountsQueryKey, queryFn: getAccounts })
+
   // 기록이 바뀌면 이 상세뿐 아니라 목록·합계(['savings'] 아래 전부)도 낡은 데이터가 된다.
   // 이자 기록은 가계부 수입도 함께 만들거나 지우므로 ['transactions']도 invalidate한다 (가계부·대시보드·통계가 다시 불러옴)
+  // 계좌에 연결한 입금·출금은 계좌 잔액·총자산을 바꾸므로 ['accounts']도 invalidate한다 (결정 D35)
   async function refresh() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: savingsQueryKey }),
       queryClient.invalidateQueries({ queryKey: transactionsQueryKey }),
+      queryClient.invalidateQueries({ queryKey: accountsQueryKey }),
     ])
   }
 
@@ -204,6 +211,7 @@ function SavingDetailPage() {
   const { saving, entries, balanceHistory, weeklyPlan } = detailQuery.data
   const isActive = saving.status === 'Active'
   const isFree = saving.kind === 'Free'
+  const isHousing = saving.kind === 'Housing'
   // 기존 금액(Opening) 기록. 저금 수정 폼의 "지금까지 넣은 금액" 칸을 채운다
   // find: 조건에 맞는 첫 번째 요소, 없으면 undefined (C# LINQ의 FirstOrDefault)
   const openingAmount = entries.find((e) => e.type === 'Opening')?.amount
@@ -216,8 +224,9 @@ function SavingDetailPage() {
   const showPlan = isActive
   const calc = saving.calculation
   // 안내는 참고 정보라서 합계를 못 불러와도 화면을 막지 않고 안내만 빠진다
+  // 청약은 예금자보호 대상이 아니라 같은 금융기관이어도 안내하지 않는다 (Backend 합계에서도 빠져 있다)
   const protectionWarnings =
-    saving.balance > 0 ? (summaryQuery.data?.protectionWarnings.filter((w) => w.bankName === bankName) ?? []) : []
+    saving.balance > 0 && !isHousing ? (summaryQuery.data?.protectionWarnings.filter((w) => w.bankName === bankName) ?? []) : []
   // 기간 경과 막대는 진행 중이고, 기간 진행률과 끝나는 날짜가 모두 있을 때만
   const showTimeline = showPlan && calc.timeProgress !== undefined && saving.maturityDate !== undefined
 
@@ -240,7 +249,14 @@ function SavingDetailPage() {
             달성 처리
           </Button>
         )}
-        {isActive && !isFree && (
+        {/* 청약은 만기가 없어서 "해지" 하나만 (결정 D33) */}
+        {isActive && isHousing && (
+          <Button variant="outline" onClick={() => setCloseType('Cancel')}>
+            <CircleX />
+            해지
+          </Button>
+        )}
+        {isActive && !isFree && !isHousing && (
           <>
             <Button variant="outline" onClick={() => setCloseType('Maturity')}>
               <BadgeCheck />
@@ -318,11 +334,13 @@ function SavingDetailPage() {
             <CardTitle className="text-lg">기록</CardTitle>
             <CardDescription>{entries.length}건</CardDescription>
             <CardAction>
-              {/* 진행 중인 저금에만 기록할 수 있다 (Backend도 막는다) */}
-              <Button onClick={openAddForm} disabled={!isActive}>
-                <Plus />
-                기록 추가
-              </Button>
+              {/* 진행 중인 저금에만 기록할 수 있다 (Backend도 409로 막는다). 완료·보관된 저금에서는 버튼을 숨긴다 */}
+              {isActive && (
+                <Button onClick={openAddForm}>
+                  <Plus />
+                  기록 추가
+                </Button>
+              )}
             </CardAction>
           </CardHeader>
           {entries.length === 0 ? (
@@ -349,6 +367,7 @@ function SavingDetailPage() {
         onOpenChange={setIsFormOpen}
         savingKind={saving.kind}
         entry={editingEntry}
+        accounts={accountsQuery.data ?? []}
         onSubmit={handleSubmit}
         onDelete={handleDelete}
       />
@@ -358,11 +377,18 @@ function SavingDetailPage() {
         onOpenChange={setIsEditOpen}
         saving={saving}
         openingAmount={openingAmount}
+        hasLinkedAccount={entries.some((e) => e.accountId !== undefined)}
         onSubmit={handleUpdateSaving}
         onDelete={handleDeleteSaving}
       />
 
-      <CloseSavingDialog closeType={closeType} onClose={() => setCloseType(null)} saving={saving} onSubmit={handleClose} />
+      <CloseSavingDialog
+        closeType={closeType}
+        onClose={() => setCloseType(null)}
+        saving={saving}
+        accounts={accountsQuery.data ?? []}
+        onSubmit={handleClose}
+      />
     </div>
   )
 }
@@ -441,7 +467,11 @@ function SavingHero({ saving, showPlan }: { saving: Saving; showPlan: boolean })
             <span className="text-4xl font-bold tracking-tight tabular-nums sm:text-5xl dark:text-primary">
               {daysLeft > 0 ? `D-${daysLeft}` : daysLeft === 0 ? 'D-DAY' : `D+${-daysLeft}`}
             </span>
-            <span className="text-sm font-medium opacity-80">{isFree ? '목표일까지' : '만기까지'}</span>
+            {/* 날짜가 지났으면(D+) "까지" 대신 "지남" */}
+            <span className="text-sm font-medium opacity-80">
+              {isFree ? '목표일' : '만기'}
+              {daysLeft >= 0 ? '까지' : ' 지남'}
+            </span>
           </div>
         )}
       </CardContent>
@@ -453,14 +483,18 @@ function SavingHero({ saving, showPlan }: { saving: Saving; showPlan: boolean })
 function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan: boolean; showDates: boolean }) {
   const calc = saving.calculation
   const isFree = saving.kind === 'Free'
+  // 청약은 만기가 없어서 예상 값이 "오늘 해지하면" 기준이다 (결정 D33). 이름표만 바꾸고 값은 Backend 계산 그대로
+  const isHousing = saving.kind === 'Housing'
+  const expectedPrefix = isHousing ? '해지 시' : '예상'
   const diff = calc.planDifference
 
   return (
     <div className="flex flex-col gap-4">
-      {/* 모바일 2열, sm 이상 3열. 예상 수령액 타일만 2칸(col-span-2)을 차지해 눈에 띄게 한다 */}
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+      {/* 모바일 2열, sm 이상 3열. lg부터는 오른쪽에 기록 패널이 붙어 칸이 좁아지므로 다시 2열, 아주 넓은 화면(2xl)에서 3열.
+          예상 수령액 타일만 2칸(col-span-2)을 차지해 눈에 띄게 한다 */}
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-2 2xl:grid-cols-3">
         {showPlan && calc.expectedReceive !== undefined && (
-          <StatTile icon={HandCoins} tone="primary" label="예상 수령액 (세후)" highlight>
+          <StatTile icon={HandCoins} tone="primary" label={`${expectedPrefix} 수령액 (세후)`} highlight>
             <MoneyText amount={calc.expectedReceive} />
           </StatTile>
         )}
@@ -469,7 +503,7 @@ function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan
             <MoneyText amount={calc.paidPrincipal} />
           </StatTile>
         )}
-        {isFree && saving.targetAmount !== undefined && (
+        {(isFree || isHousing) && saving.targetAmount !== undefined && (
           <StatTile icon={Target} tone="yellow" label="목표 금액">
             <MoneyText amount={saving.targetAmount} />
           </StatTile>
@@ -488,23 +522,32 @@ function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan
             </span>
           </StatTile>
         )}
-        {showPlan && calc.expectedPrincipal !== undefined && (
+        {/* 청약은 만기 원금이 따로 없다 (넣은 원금과 같음) */}
+        {showPlan && !isHousing && calc.expectedPrincipal !== undefined && (
           <StatTile icon={PiggyBank} tone="blue" label="만기 예상 원금">
             <MoneyText amount={calc.expectedPrincipal} />
           </StatTile>
         )}
         {showPlan && calc.expectedInterest !== undefined && (
           // 이자는 늘어나는 돈이라 초록 +, 세금은 빠지는 돈이라 빨강 - (부호로도 구분)
-          <StatTile icon={Sparkles} tone="green" label="예상 이자 (세전)">
+          <StatTile icon={Sparkles} tone="green" label={`${expectedPrefix} 이자 (세전)`}>
             <span className="text-income">
               +<MoneyText amount={calc.expectedInterest} />
             </span>
           </StatTile>
         )}
         {showPlan && calc.expectedTax !== undefined && (
-          <StatTile icon={Receipt} tone="pink" label="예상 세금">
+          <StatTile icon={Receipt} tone="pink" label={`${expectedPrefix} 세금`}>
             <span className="text-expense">
               -<MoneyText amount={calc.expectedTax} />
+            </span>
+          </StatTile>
+        )}
+        {isHousing && calc.housingRate !== undefined && (
+          <StatTile icon={Percent} tone="green" label="청약 금리">
+            {calc.housingRate}%
+            <span className="block text-xs font-medium text-muted-foreground">
+              {saving.isYouthHousing ? '청년 주택드림' : '주택청약종합저축'} · {TAX_TYPE_LABELS[saving.taxType]} {saving.taxRate}%
             </span>
           </StatTile>
         )}
@@ -512,7 +555,7 @@ function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan
           <StatTile icon={Percent} tone="green" label="연이율">
             {saving.interestRate}%
             <span className="block text-xs font-medium text-muted-foreground">
-              {saving.interestMethod === 'Simple' ? '단리' : '월복리'} · 세율 {saving.taxRate}%
+              {saving.interestMethod === 'Simple' ? '단리' : '월복리'} · {TAX_TYPE_LABELS[saving.taxType]} {saving.taxRate}%
             </span>
           </StatTile>
         )}
@@ -534,7 +577,9 @@ function SavingStats({ saving, showPlan, showDates }: { saving: Saving; showPlan
       )}
       {showPlan && calc.expectedReceive !== undefined && (
         <p className="text-xs text-muted-foreground">
-          예상 금액은 은행마다 계산 방식이 조금씩 달라 실제와 몇 원~몇십 원 다를 수 있습니다.
+          {isHousing
+            ? '청약 이자는 해지할 때 한꺼번에 받습니다. 금리는 가입기간 구간 금리(정부 고시)이고, 금리가 바뀌면 변경일 이후만 새 금리가 붙어 실제와 다를 수 있습니다. 기존 금액은 일반 청약 금리로 계산합니다.'
+            : '예상 금액은 은행마다 계산 방식이 조금씩 달라 실제와 몇 원~몇십 원 다를 수 있습니다.'}
         </p>
       )}
       {saving.memo && (
@@ -600,7 +645,10 @@ const ENTRY_STYLES: Record<SavingEntry['type'], { icon: LucideIcon; tone: Tone }
 
 // 기록 한 줄. 출금은 빼는 돈이라 −, 나머지(기존 금액·입금·이자)는 +로 보여준다.
 function EntryRow({ entry, onClick }: { entry: SavingEntry; onClick?: () => void }) {
-  const detail = [formatDate(entry.date), entry.memo, entry.transactionId !== undefined && '가계부 수입 연결']
+  // 올해 기록은 "10월 7일 (수)", 다른 해 기록은 연도까지 "2023년 1월 10일" ('YYYY-MM-DD' 앞 4글자가 연도)
+  const dateText = entry.date.slice(0, 4) === getToday().slice(0, 4) ? formatDate(entry.date) : formatFullDate(entry.date)
+  // 계좌를 연결한 입금·출금은 계좌 이름도 보여준다 (결정 D35)
+  const detail = [dateText, entry.accountName, entry.memo, entry.transactionId !== undefined && '가계부 수입 연결']
     .filter(Boolean)
     .join(' · ')
   const { icon: Icon, tone } = ENTRY_STYLES[entry.type]

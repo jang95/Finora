@@ -256,6 +256,91 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task Accounts_OtherUserCannotSeeChangeOrDelete()
+    {
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        var body = new { name = "통장", type = "Bank", openingBalance = 100000, openingDate = "2026-01-01" };
+        var created = await clientA.PostAsJsonAsync("/api/accounts", body);
+        var accountA = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+
+        Assert.Equal(0, (await clientB.GetFromJsonAsync<JsonElement>("/api/accounts")).GetArrayLength());
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PutAsJsonAsync($"/api/accounts/{accountA}", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/accounts/{accountA}")).StatusCode);
+        Assert.Equal(0m, (await clientB.GetFromJsonAsync<JsonElement>("/api/accounts/summary")).GetProperty("totalAssets").GetDecimal());
+        // A의 계좌를 B의 거래에 연결할 수 없다
+        var categoryB = (await clientB.GetFromJsonAsync<List<CategoryDto>>("/api/categories"))!.Single(c => c.Name == "식비").Id;
+        var linked = await clientB.PostAsJsonAsync("/api/transactions",
+            new { date = "2026-10-14", type = "Expense", categoryId = categoryB, amount = 1000, accountId = accountA });
+        Assert.Equal(HttpStatusCode.BadRequest, linked.StatusCode);
+        // 이름 중복 검사는 내 계좌끼리만: B도 같은 이름을 쓸 수 있다
+        Assert.Equal(HttpStatusCode.Created, (await clientB.PostAsJsonAsync("/api/accounts", body)).StatusCode);
+
+        Assert.Equal(1, (await clientA.GetFromJsonAsync<JsonElement>("/api/accounts")).GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Transfers_CannotUseOtherUsersAccount()
+    {
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        async Task<int> CreateAccountAsync(HttpClient client, string name)
+        {
+            var response = await client.PostAsJsonAsync("/api/accounts", new { name, type = "Bank", openingBalance = 100000, openingDate = "2026-01-01" });
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        }
+        var accountA = await CreateAccountAsync(clientA, "A의 통장");
+        var accountB = await CreateAccountAsync(clientB, "B의 통장");
+        var otherB = await CreateAccountAsync(clientB, "B의 지갑");
+
+        // B가 A의 계좌로 보내거나 A의 계좌에서 꺼낼 수 없다 (남의 계좌는 없는 계좌와 같다 → 400)
+        var toA = await clientB.PostAsJsonAsync("/api/transactions", new { date = "2026-03-15", type = "Transfer", amount = 1000, accountId = accountB, toAccountId = accountA });
+        var fromA = await clientB.PostAsJsonAsync("/api/transactions", new { date = "2026-03-15", type = "Transfer", amount = 1000, accountId = accountA, toAccountId = accountB });
+        Assert.Equal(HttpStatusCode.BadRequest, toA.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, fromA.StatusCode);
+        // B의 이체를 수정해서 A의 계좌로 바꾸는 것도 안 된다
+        var own = await clientB.PostAsJsonAsync("/api/transactions", new { date = "2026-03-15", type = "Transfer", amount = 1000, accountId = accountB, toAccountId = otherB });
+        Assert.Equal(HttpStatusCode.Created, own.StatusCode);
+        var ownId = (await own.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var changed = await clientB.PutAsJsonAsync($"/api/transactions/{ownId}", new { date = "2026-03-15", type = "Transfer", amount = 1000, accountId = accountB, toAccountId = accountA });
+        Assert.Equal(HttpStatusCode.BadRequest, changed.StatusCode);
+
+        // A의 잔액은 그대로
+        Assert.Equal(100000m, (await clientA.GetFromJsonAsync<JsonElement>("/api/accounts"))[0].GetProperty("balance").GetDecimal());
+    }
+
+    [Fact]
+    public async Task SavingEntries_CannotUseOtherUsersAccount()
+    {
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        var accountResponse = await clientA.PostAsJsonAsync("/api/accounts", new { name = "A의 통장", type = "Bank", openingBalance = 100000, openingDate = "2026-01-01" });
+        var accountA = (await accountResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var savingB = await CreateFreeSavingAsync(clientB);
+
+        // B가 자기 저금 입금·출금에 A의 계좌를 연결할 수 없다 (남의 계좌는 없는 계좌와 같다 → 400)
+        var deposit = await clientB.PostAsJsonAsync($"/api/savings/{savingB}/entries", new { date = "2026-03-15", type = "Deposit", amount = 1000, accountId = accountA });
+        Assert.Equal(HttpStatusCode.BadRequest, deposit.StatusCode);
+        // 자기 기록을 수정해서 A의 계좌로 바꾸는 것도 안 된다
+        var own = await clientB.PostAsJsonAsync($"/api/savings/{savingB}/entries", new { date = "2026-03-15", type = "Deposit", amount = 1000 });
+        var ownId = (await own.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var changed = await clientB.PutAsJsonAsync($"/api/savings/{savingB}/entries/{ownId}", new { date = "2026-03-15", type = "Deposit", amount = 1000, accountId = accountA });
+        Assert.Equal(HttpStatusCode.BadRequest, changed.StatusCode);
+
+        // 만기 수령·중도해지의 받는 계좌로도 A의 계좌를 고를 수 없다
+        var depositResponse = await clientB.PostAsJsonAsync("/api/savings", new
+        {
+            name = "B의 예금", kind = "Deposit", startDate = "2026-02-01", maturityDate = "2027-02-01", interestRate = 3.2, openingAmount = 50000,
+        });
+        var depositB = (await depositResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var close = await clientB.PostAsJsonAsync($"/api/savings/{depositB}/close", new { type = "Cancel", date = "2026-06-01", accountId = accountA });
+        Assert.Equal(HttpStatusCode.BadRequest, close.StatusCode);
+
+        // A의 잔액은 그대로
+        Assert.Equal(100000m, (await clientA.GetFromJsonAsync<JsonElement>("/api/accounts"))[0].GetProperty("balance").GetDecimal());
+    }
+
+    [Fact]
     public async Task Savings_OtherUserCannotSeeChangeOrRecordIntoSaving()
     {
         var clientA = await RegisterAndLoginAsync();
@@ -374,7 +459,141 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
         Assert.Equal(70000m, summaryA.GetProperty("netSaved").GetDecimal());
     }
 
+    [Fact]
+    public async Task Stocks_OtherUserCannotSeeChangeDeleteOrUseAccount()
+    {
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        var accountBody = new { name = "증권 계좌", type = "Brokerage", openingBalance = 0, openingDate = "2026-01-01" };
+        var accountResponse = await clientA.PostAsJsonAsync("/api/accounts", accountBody);
+        var accountA = (await accountResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var stockBody = new { accountId = accountA, name = "가짜전자" };
+        var stockResponse = await clientA.PostAsJsonAsync("/api/stocks", stockBody);
+        Assert.Equal(HttpStatusCode.Created, stockResponse.StatusCode);
+        var stockA = (await stockResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+
+        Assert.Equal(0, (await clientB.GetFromJsonAsync<JsonElement>("/api/stocks")).GetArrayLength());
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PutAsJsonAsync($"/api/stocks/{stockA}", stockBody)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/stocks/{stockA}")).StatusCode);
+        // A의 증권 계좌에 B가 종목을 만들 수 없다 (없는 계좌처럼 400)
+        Assert.Equal(HttpStatusCode.BadRequest, (await clientB.PostAsJsonAsync("/api/stocks", stockBody)).StatusCode);
+
+        // 거래: A의 종목 상세·거래 추가·수정·삭제 모두 B에게는 없는 것 (404)
+        var tradeBody = new { type = "Buy", date = "2026-03-02", quantity = 10, price = 1000 };
+        var tradeResponse = await clientA.PostAsJsonAsync($"/api/stocks/{stockA}/trades", tradeBody);
+        var tradeA = (await tradeResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.GetAsync($"/api/stocks/{stockA}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PostAsJsonAsync($"/api/stocks/{stockA}/trades", tradeBody)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PutAsJsonAsync($"/api/stocks/{stockA}/trades/{tradeA}", tradeBody)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/stocks/{stockA}/trades/{tradeA}")).StatusCode);
+        // B가 자기 종목 Id에 A의 거래 Id를 붙여 보내도 404
+        var accountB = (await (await clientB.PostAsJsonAsync("/api/accounts", accountBody)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var stockB = (await (await clientB.PostAsJsonAsync("/api/stocks", new { accountId = accountB, name = "가짜전자" })).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/stocks/{stockB}/trades/{tradeA}")).StatusCode);
+        // B의 배당을 A의 "배당" 카테고리로 기록할 수 없다 (남의 카테고리는 없는 것과 같다)
+        var dividendCategoryA = (await clientA.GetFromJsonAsync<List<CategoryDto>>("/api/categories"))!.Single(c => c.Name == "배당").Id;
+        var dividendB = await clientB.PostAsJsonAsync($"/api/stocks/{stockB}/trades",
+            new { type = "Dividend", date = "2026-06-20", amount = 1000, categoryId = dividendCategoryA });
+        Assert.Equal(HttpStatusCode.BadRequest, dividendB.StatusCode);
+
+        Assert.Equal(1, (await clientA.GetFromJsonAsync<JsonElement>("/api/stocks")).GetArrayLength());
+        Assert.Equal(10m, (await clientA.GetFromJsonAsync<JsonElement>($"/api/stocks/{stockA}")).GetProperty("stock").GetProperty("quantity").GetDecimal());
+    }
+
+    [Fact]
+    public async Task Stocks_OtherUserCannotChangePriceSource()
+    {
+        // 공용 종목(가짜)은 모두가 읽지만, 그 종목을 가리키는 사용자 종목의 가격 출처는 주인만 바꾼다 (결정 D37)
+        await using (var db = _server.CreateDb())
+        {
+            db.Securities.Add(new Security { Code = "940001", Name = "가짜분리전자", Market = "KOSPI", ClosePrice = 10_000m, PriceDate = new DateOnly(2026, 12, 18), UpdatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        var accountBody = new { name = "증권 계좌", type = "Brokerage", openingBalance = 0, openingDate = "2026-01-01" };
+        var accountA = (await (await clientA.PostAsJsonAsync("/api/accounts", accountBody)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var autoBody = new { accountId = accountA, name = "가짜분리전자", symbol = "940001", priceSource = "Auto" };
+        var stockA = (await (await clientA.PostAsJsonAsync("/api/stocks", autoBody)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+
+        var manualBody = new { accountId = accountA, name = "가짜분리전자", symbol = "940001", currentPrice = 1, priceSource = "Manual" };
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PutAsJsonAsync($"/api/stocks/{stockA}", manualBody)).StatusCode);
+
+        var stock = Assert.Single((await clientA.GetFromJsonAsync<List<JsonElement>>("/api/stocks"))!);
+        Assert.Equal(("Auto", 10_000m), (stock.GetProperty("priceSource").GetString(), stock.GetProperty("currentPrice").GetDecimal()));
+        // B도 공용 종목 검색은 할 수 있다 (사용자 데이터가 아니다)
+        Assert.Single((await clientB.GetFromJsonAsync<List<JsonElement>>("/api/securities?q=940001"))!);
+    }
+
+    [Fact]
+    public async Task AssetHistory_CountsOnlyOwnAccountsSavingsAndStocks()
+    {
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        var accountResponse = await clientA.PostAsJsonAsync("/api/accounts", new { name = "증권 계좌", type = "Brokerage", openingBalance = 500000, openingDate = "2026-01-01" });
+        var accountA = (await accountResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var stockA = (await (await clientA.PostAsJsonAsync("/api/stocks", new { accountId = accountA, name = "가짜전자" }))
+            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        (await clientA.PostAsJsonAsync($"/api/stocks/{stockA}/trades", new { type = "Buy", date = "2026-02-02", quantity = 10, price = 1000 })).EnsureSuccessStatusCode();
+        var savingA = await CreateFreeSavingAsync(clientA);
+        (await clientA.PostAsJsonAsync($"/api/savings/{savingA}/entries", new { date = "2026-02-03", type = "Deposit", amount = 70000 })).EnsureSuccessStatusCode();
+
+        // B의 자산 변화에는 A의 계좌·저금·주식이 하나도 섞이지 않는다 (Global Query Filter)
+        var historyB = await clientB.GetFromJsonAsync<JsonElement>("/api/accounts/history?from=2026-01-01&to=2026-03-31");
+        Assert.Equal(3, historyB.GetArrayLength());
+        Assert.All(historyB.EnumerateArray(), m => Assert.Equal(0m, m.GetProperty("totalAssets").GetDecimal()));
+
+        var historyA = await clientA.GetFromJsonAsync<JsonElement>("/api/accounts/history?from=2026-01-01&to=2026-03-31");
+        Assert.True(historyA[2].GetProperty("totalAssets").GetDecimal() > 500000m);
+    }
+
+    // AI 월간 분석 (결정 D38, D39): 남의 분석은 볼 수 없고, 내가 만들거나 동의를 끄면 내 것만 바뀐다.
+    // 주소에 UserId가 없고 연·월만 있으므로, 같은 달을 두 사용자가 각각 갖는다
+    [Fact]
+    public async Task AiReports_EachUserSeesAndChangesOnlyOwn()
+    {
+        var fake = new FakeAiAnalysisClient();
+        var server = factory.WithWebHostBuilder(b => b.UseSetting("Auth:LoginPermitPerMinute", "1000").WithAiFake(fake));
+        var clientA = await server.RegisterAndLoginAsync();
+        var clientB = await server.RegisterAndLoginAsync();
+        foreach (var client in new[] { clientA, clientB })
+            (await client.PutAsJsonAsync("/api/ai/consent", new { enabled = true })).EnsureSuccessStatusCode();
+
+        fake.Respond = () => FakeAiAnalysisClient.Completion(FakeAiAnalysisClient.ValidJson("A의 분석"));
+        Assert.Equal(HttpStatusCode.Accepted, (await clientA.PostAsync("/api/ai/reports/2026/11", null)).StatusCode);
+        await WaitAiDoneAsync(clientA);
+
+        // B는 A가 만든 같은 달 분석을 볼 수 없다
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.GetAsync("/api/ai/reports/2026/11")).StatusCode);
+
+        // B가 같은 달을 만들어도 A의 것을 덮어쓰지 않는다
+        fake.Respond = () => FakeAiAnalysisClient.Completion(FakeAiAnalysisClient.ValidJson("B의 분석"));
+        Assert.Equal(HttpStatusCode.Accepted, (await clientB.PostAsync("/api/ai/reports/2026/11", null)).StatusCode);
+        await WaitAiDoneAsync(clientB);
+        Assert.Equal("B의 분석", (await clientB.GetFromJsonAsync<JsonElement>("/api/ai/reports/2026/11")).GetProperty("report").GetProperty("summary").GetString());
+        var reportA = await clientA.GetFromJsonAsync<JsonElement>("/api/ai/reports/2026/11");
+        Assert.Equal("A의 분석", reportA.GetProperty("report").GetProperty("summary").GetString());
+
+        // B가 동의를 끄면 B의 분석만 지워진다
+        (await clientB.PutAsJsonAsync("/api/ai/consent", new { enabled = false })).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.GetAsync("/api/ai/reports/2026/11")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/api/ai/reports/2026/11")).StatusCode);
+        var statusA = await clientA.GetFromJsonAsync<JsonElement>("/api/ai/status");
+        Assert.True(statusA.GetProperty("consented").GetBoolean());
+    }
+
     // ---- 테스트 도우미 ----
+
+    // AI 분석은 뒤에서 만들어진다 (결정 D39) → 상태가 generating이 아닐 때까지 GET으로 확인 (최대 30초)
+    private static async Task WaitAiDoneAsync(HttpClient client)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while ((await client.GetFromJsonAsync<JsonElement>("/api/ai/reports/2026/11")).GetProperty("status").GetString() == "generating")
+        {
+            Assert.True(DateTime.UtcNow < deadline, "AI 분석이 30초 안에 끝나지 않았습니다.");
+            await Task.Delay(50);
+        }
+    }
 
     // 자유저금 하나를 만들고 Id를 돌려준다 (가짜 데이터)
     private static async Task<int> CreateFreeSavingAsync(HttpClient client)

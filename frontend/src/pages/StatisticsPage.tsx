@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import PeriodPicker from '@/components/common/PeriodPicker'
+import AiMonthlyAnalysisCard from '@/components/statistics/AiMonthlyAnalysisCard'
 import StatisticsDashboard from '@/components/statistics/StatisticsDashboard'
 import { DEFAULT_LAYOUT } from '@/components/statistics/widgets'
 import { Button } from '@/components/ui/button'
@@ -114,6 +115,9 @@ function StatisticsPage() {
       ) : (
         <StatisticsDashboard layout={layout} period={period} isEditing={isEditing} onLayoutChange={changeLayout} />
       )}
+
+      {/* AI 월간 분석 (결정 D38). 배치 편집 대상이 아닌 고정 카드라 대시보드 아래에 따로 둔다 (이유는 AiMonthlyAnalysisCard 참고) */}
+      <AiMonthlyAnalysisCard period={period} />
     </div>
   )
 }

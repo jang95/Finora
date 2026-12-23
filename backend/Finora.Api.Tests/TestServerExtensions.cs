@@ -2,6 +2,10 @@ using System.Net;
 using System.Net.Http.Json;
 using Finora.Api.Data;
 using Finora.Api.Data.Entities;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Finora.Api.Services.Ai;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -39,4 +43,42 @@ public static class TestServerExtensions
     // 로그인한 요청이 아니므로 Global Query Filter 때문에 사용자 소유 데이터는 보이지 않는다. 필요하면 IgnoreQueryFilters()를 쓴다.
     public static FinoraDbContext CreateDb(this WebApplicationFactory<Program> server) =>
         server.Services.CreateScope().ServiceProvider.GetRequiredService<FinoraDbContext>();
+
+    // AI 분석을 "설정 안 됨"으로 덮는다 (결정 D38, D39). User Secrets·appsettings에 실제 키·주소가 있어도
+    // 테스트는 절대 Claude API·Ollama를 부르지 않는다: 키와 Ollama 주소를 모두 빈 값으로.
+    // AI가 필요한 테스트는 WithAiFake로 가짜 설정 + 가짜 클라이언트를 함께 넣는다
+    public static IWebHostBuilder DisableAi(this IWebHostBuilder builder) => builder
+        .UseSetting("Ai:Provider", "Ollama")
+        .UseSetting("Ai:OllamaBaseUrl", "")
+        .UseSetting("Ai:AnthropicApiKey", "");
+
+    // "설정됨"으로 보이게 가짜 주소를 넣고, AI 호출은 가짜 클라이언트로 바꿔 끼운다.
+    // 주소는 .invalid(실제로 존재할 수 없는 도메인)라 혹시 가짜가 빠져도 밖으로 나가지 않는다.
+    // ConfigureTestServices: Program.cs 등록이 끝난 뒤에 실행돼서, 같은 타입을 다시 등록하면 이쪽이 쓰인다
+    public static IWebHostBuilder WithAiFake(this IWebHostBuilder builder, FakeAiAnalysisClient fake) => builder
+        .UseSetting("Ai:Provider", "Ollama")
+        .UseSetting("Ai:OllamaBaseUrl", "http://ollama.invalid:11434")
+        .UseSetting("Ai:AnthropicApiKey", "")
+        .ConfigureTestServices(services => services.AddSingleton<IAiAnalysisClient>(fake));
+
+    // Migration 테스트용: 사용자 한 명을 처음(AddIdentity) 때부터 있던 칸만으로 넣고 Id를 돌려준다.
+    // 이전 Migration까지만 적용한 DB에는 뒤에 추가된 사용자 칸(AiConsentAt 등, 결정 D38)이 아직 없다.
+    // 지금의 FinoraUser로 db.Users.Add를 하면 EF Core가 없는 칸까지 INSERT해서 실패하므로 SQL로 직접 넣는다.
+    // ExecuteSqlAsync($"... {값}"): 문자열 보간의 {값}은 글자로 붙지 않고 SQL 매개변수로 안전하게 전달된다
+    public static async Task<string> InsertUserWithOriginalColumnsAsync(this FinoraDbContext db)
+    {
+        var id = Guid.NewGuid().ToString();
+        var userName = $"user-{Guid.NewGuid():N}@example.com";
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO "AspNetUsers" ("Id", "UserName", "CreatedAt", "EmailConfirmed", "PhoneNumberConfirmed", "TwoFactorEnabled", "LockoutEnabled", "AccessFailedCount")
+            VALUES ({id}, {userName}, {DateTime.UtcNow}, false, false, false, false, 0)
+            """);
+        return id;
+    }
+
+    // 시세 API 설정을 "꺼짐"으로 덮는다. 테스트 서버가 실제 외부 API를 부르지 않게 한다 (결정 D37)
+    public static IWebHostBuilder DisableMarketData(this IWebHostBuilder builder) => builder
+        .UseSetting("MarketData:RefreshEnabled", "false")
+        .UseSetting("MarketData:DataGoKrServiceKey", "")
+        .UseSetting("MarketData:KoreaEximAuthKey", "");
 }

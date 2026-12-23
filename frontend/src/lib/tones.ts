@@ -16,3 +16,11 @@ export const TONE_CLASSES = {
 
 // keyof typeof TONE_CLASSES: 위 표의 키 이름들('blue' | 'orange' | ...)만 받는 타입을 자동으로 만든다
 export type Tone = keyof typeof TONE_CLASSES
+
+// 투자 손익 글자색. MoneyText tone="profit"과 같은 규칙(한국식: 이익 빨강 text-gain, 손실 파랑 text-loss, 결정 D9).
+// 금액이 아닌 수익률(%)처럼 MoneyText를 못 쓰는 곳에 쓴다. 0이면 기본 글자색(undefined → cn이 무시)
+export function profitClass(value: number): string | undefined {
+  if (value > 0) return 'text-gain'
+  if (value < 0) return 'text-loss'
+  return undefined
+}

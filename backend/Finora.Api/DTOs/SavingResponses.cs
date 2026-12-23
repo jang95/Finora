@@ -16,6 +16,10 @@ public record SavingResponse(
     DateOnly? MaturityDate,
     decimal? InterestRate,
     InterestMethod InterestMethod,
+    SavingTaxType TaxType,
+    bool IsHighIncome,
+    bool IsYouthHousing,
+    // TaxType·가입일로 계산된 실제 세율(%) (SavingTaxRules)
     decimal TaxRate,
     SavingPaymentType? PaymentType,
     decimal? PlannedAmount,
@@ -25,6 +29,7 @@ public record SavingResponse(
     SavingCalculation Calculation);
 
 // 저금 기록 한 건. 이자를 가계부 수입으로도 기록했으면 그 거래의 Id·카테고리가 함께 온다
+// 입금·출금에 계좌를 연결했으면 그 계좌의 Id·이름도 온다 (결정 D35)
 public record SavingEntryResponse(
     int Id,
     DateOnly Date,
@@ -33,7 +38,9 @@ public record SavingEntryResponse(
     string? Memo,
     int? TransactionId,
     int? CategoryId,
-    string? CategoryName);
+    string? CategoryName,
+    int? AccountId,
+    string? AccountName);
 
 // 누적 그래프의 점 하나: 그날 기록을 모두 반영한 뒤의 금액
 public record SavingBalancePoint(DateOnly Date, decimal Balance);

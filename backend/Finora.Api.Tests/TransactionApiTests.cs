@@ -11,7 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Finora.Api.Tests;
 
 // 가계부 거래 API: 등록·수정·삭제 검증과 월별·연간 합계 (Phase 5 완료 기준: "월별·연간 합계가 거래 내역과 일치")
-// 다른 사용자 데이터 접근은 UserIsolationTests에서 확인한다.
+// 이체는 TransferApiTests, 다른 사용자 데이터 접근은 UserIsolationTests에서 확인한다.
 public class TransactionApiTests(PostgresApiFactory factory) : IClassFixture<PostgresApiFactory>
 {
     private readonly WebApplicationFactory<Program> _server =
@@ -107,17 +107,6 @@ public class TransactionApiTests(PostgresApiFactory factory) : IClassFixture<Pos
         await AssertFieldErrorAsync(wrongType, "CategoryId");
         await AssertFieldErrorAsync(unknown, "CategoryId");
         _ = food; // 이 테스트에서는 쓰지 않음
-    }
-
-    [Fact]
-    public async Task Create_Transfer_IsRejectedUntilAccountsExist()
-    {
-        var (client, _, _) = await NewUserAsync();
-
-        var response = await client.PostAsJsonAsync("/api/transactions",
-            new { date = "2026-10-14", type = "Transfer", amount = 1000, accountId = 1, toAccountId = 2 });
-
-        await AssertFieldErrorAsync(response, "Type");
     }
 
     [Fact]

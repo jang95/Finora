@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import AccountSelect from '@/components/common/AccountSelect'
 import AmountInput from '@/components/common/AmountInput'
 import {
   AlertDialog,
@@ -23,7 +24,9 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import type { Account } from '@/types/asset'
 import { ENTRY_TYPE_LABELS, type SavingEntry, type SavingEntryInput, type SavingKind } from '@/types/saving'
+import { formatFullDate } from '@/utils/format'
 import { getToday } from '@/utils/yearMonth'
 
 // 이 폼에서 고를 수 있는 기록 종류 (기존 금액 Opening은 저금 등록·수정에서만)
@@ -36,6 +39,8 @@ interface SavingEntryFormDialogProps {
   savingKind: SavingKind
   // 수정할 기록. null이면 새로 추가한다 (TransactionFormDialog와 같은 방식)
   entry: SavingEntry | null
+  // 내 계좌 목록 (사용 안 함 포함). 입금·출금에 연결할 계좌를 고른다 (결정 D35)
+  accounts: Account[]
   onSubmit: (input: SavingEntryInput) => Promise<void>
   onDelete: () => Promise<void>
 }
@@ -48,7 +53,10 @@ function SavingEntryFormDialog({ open, onOpenChange, ...formProps }: SavingEntry
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{isEdit ? '기록 수정' : '기록 추가'}</DialogTitle>
-          <DialogDescription>저금에 넣거나 뺀 돈, 받은 이자를 기록하세요.</DialogDescription>
+          {/* 출금은 자유저금만 된다 (적금·예금·청약은 만기 수령·해지로만 꺼낸다) */}
+          <DialogDescription>
+            {formProps.savingKind === 'Free' ? '저금에 넣거나 뺀 돈, 받은 이자를 기록하세요.' : '저금에 넣은 돈, 받은 이자를 기록하세요.'}
+          </DialogDescription>
         </DialogHeader>
         <SavingEntryForm {...formProps} onCancel={() => onOpenChange(false)} />
       </DialogContent>
@@ -59,25 +67,41 @@ function SavingEntryFormDialog({ open, onOpenChange, ...formProps }: SavingEntry
 interface SavingEntryFormProps {
   savingKind: SavingKind
   entry: SavingEntry | null
+  accounts: Account[]
   onSubmit: (input: SavingEntryInput) => Promise<void>
   onDelete: () => Promise<void>
   onCancel: () => void
 }
 
-function SavingEntryForm({ savingKind, entry, onSubmit, onDelete, onCancel }: SavingEntryFormProps) {
+function SavingEntryForm({ savingKind, entry, accounts, onSubmit, onDelete, onCancel }: SavingEntryFormProps) {
   // 수정이면 그 기록의 종류로 시작한다. Opening은 목록에서 수정 버튼을 주지 않으므로 여기 오지 않는다 → as로 좁힌다
   const [type, setType] = useState<EntryType>((entry?.type as EntryType | undefined) ?? 'Deposit')
   const [date, setDate] = useState(() => entry?.date ?? getToday())
   const [amount, setAmount] = useState(entry?.amount.toString() ?? '')
   const [memo, setMemo] = useState(entry?.memo ?? '')
+  // 연결할 계좌 id (문자열, ''는 선택 안 함 — TransactionFormDialog의 accountId 설명 참고)
+  const [accountId, setAccountId] = useState(entry?.accountId?.toString() ?? '')
   // 이자를 가계부 수입으로도 기록할지. 새 기록은 켬(결정 D24), 수정이면 지금 연결돼 있는지로 시작한다
   const [recordAsIncome, setRecordAsIncome] = useState(entry === null || entry.transactionId !== undefined)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
   const isEdit = entry !== null
-  // 종류 버튼: 자유저금만 출금이 있다
-  const typeOptions: EntryType[] = savingKind === 'Free' ? ['Deposit', 'Withdrawal', 'Interest'] : ['Deposit', 'Interest']
+  // 종류 버튼: 자유저금만 출금이 있다. 청약은 이자를 해지할 때 한꺼번에 받아서 입금만 (결정 D33)
+  const typeOptions: EntryType[] =
+    savingKind === 'Free'
+      ? ['Deposit', 'Withdrawal', 'Interest']
+      : savingKind === 'Housing'
+        ? ['Deposit']
+        : ['Deposit', 'Interest']
+
+  // 계좌는 입금·출금에만 연결한다. 이자는 저금 안에 쌓이는 돈이라 계좌와 무관하다 (결정 D35)
+  const canLinkAccount = type !== 'Interest'
+  // 고를 수 있는 계좌: 사용 중 + 이 기록에 이미 연결된 계좌 (거래 입력 창과 같은 규칙)
+  const accountOptions = accounts.filter((a) => a.isActive || a.id === entry?.accountId)
+  const selectedAccount = accounts.find((a) => a.id.toString() === accountId)
+  // 'YYYY-MM-DD' 문자열 비교 = 날짜 비교 (TransactionFormDialog 설명 참고)
+  const isBeforeOpening = selectedAccount !== undefined && date !== '' && date < selectedAccount.openingDate
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -91,6 +115,8 @@ function SavingEntryForm({ savingKind, entry, onSubmit, onDelete, onCancel }: Sa
         memo: memo.trim() || undefined,
         // 이자가 아니면 보내지 않는다 (Backend도 이자일 때만 쓴다)
         recordAsIncome: type === 'Interest' ? recordAsIncome : undefined,
+        // 입금·출금이고 계좌를 골랐을 때만 보낸다. Number('')는 0이라 ''를 먼저 걸러낸다
+        accountId: canLinkAccount && accountId !== '' ? Number(accountId) : undefined,
       })
     } catch (err) {
       setError(err instanceof Error ? err.message : '저장하지 못했습니다.')
@@ -156,6 +182,28 @@ function SavingEntryForm({ savingKind, entry, onSubmit, onDelete, onCancel }: Sa
         </div>
       )}
 
+      {/* 등록한 계좌가 없으면 칸을 숨긴다 (거래 입력 창과 같다) */}
+      {canLinkAccount && accountOptions.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {/* 입금 = 계좌에서 돈을 꺼내 저금에 넣음 → "출금 계좌" / 출금 = 저금에서 꺼내 계좌로 받음 → "입금 계좌" */}
+          <Label htmlFor="entryAccount">{type === 'Deposit' ? '출금 계좌' : '입금 계좌'}</Label>
+          <AccountSelect
+            id="entryAccount"
+            accounts={accountOptions}
+            aria-describedby="entryAccountHelp"
+            value={accountId}
+            onChange={setAccountId}
+          />
+          <p id="entryAccountHelp" className="text-xs break-keep text-muted-foreground">
+            {isBeforeOpening
+              ? `이 계좌의 기준일(${formatFullDate(selectedAccount.openingDate)})보다 앞선 기록이라 잔액은 바뀌지 않습니다.`
+              : type === 'Deposit'
+                ? '고르면 이 계좌 잔액에서 빠집니다. 가계부 지출로는 잡히지 않습니다.'
+                : '고르면 이 계좌 잔액에 더해집니다. 가계부 수입으로는 잡히지 않습니다.'}
+          </p>
+        </div>
+      )}
+
       <div className="flex flex-col gap-2">
         <Label htmlFor="entryMemo">메모</Label>
         <Input
@@ -185,10 +233,12 @@ function SavingEntryForm({ savingKind, entry, onSubmit, onDelete, onCancel }: Sa
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>이 기록을 삭제할까요?</AlertDialogTitle>
-                <AlertDialogDescription>
+                <AlertDialogDescription className="break-keep">
                   {entry.transactionId !== undefined
                     ? '연결된 가계부 이자 수입도 함께 삭제됩니다. 되돌릴 수 없습니다.'
                     : '삭제한 기록은 되돌릴 수 없습니다.'}
+                  {/* 계좌에 연결한 입금·출금이면 그 계좌 잔액도 바뀐다 (결정 D35) */}
+                  {entry.accountId !== undefined && ' 이 기록은 계좌에 연결되어 있어 삭제하면 그 계좌 잔액도 바뀝니다.'}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

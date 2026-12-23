@@ -30,6 +30,9 @@ public class PostgresApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         // 컨테이너가 시작될 때 정해진 접속 문자열을 쓴다. (User Secrets 값보다 우선)
         builder.UseSetting("ConnectionStrings:Finora", _postgres.GetConnectionString());
+        // 시세 자동 갱신 끄기·키 비우기 (FinoraApiFactory 설명 참고)
+        builder.DisableMarketData();
+        builder.DisableAi();
     }
 
     // WebApplicationFactory에도 DisposeAsync가 있어서, IAsyncLifetime 쪽을 따로 구현한다. (명시적 인터페이스 구현)
