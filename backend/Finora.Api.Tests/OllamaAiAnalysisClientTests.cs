@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Finora.Api.Services.Ai;
@@ -64,6 +65,8 @@ public class OllamaAiAnalysisClientTests
         Assert.Equal(0.3, options.GetProperty("temperature").GetDouble());
         Assert.Equal(8192, options.GetProperty("num_ctx").GetInt32());
         Assert.Equal(4096, options.GetProperty("num_predict").GetInt32());
+        // 작은 묶음으로 읽어야 제한 시간 뒤 취소했을 때 Ollama가 빨리 멈춘다
+        Assert.Equal(256, options.GetProperty("num_batch").GetInt32());
         var messages = root.GetProperty("messages");
         Assert.Equal("system", messages[0].GetProperty("role").GetString());
         Assert.Equal("시스템", messages[0].GetProperty("content").GetString());
@@ -139,5 +142,41 @@ public class OllamaAiAnalysisClientTests
             client.CompleteAsync("시스템", "{}", AiReportParser.Schema, cancelled.Token));
         var ex = await Assert.ThrowsAsync<AiClientException>(() => CallAsync(client));
         Assert.Equal(AiClientFailure.Timeout, ex.Failure);
+    }
+
+    // 제한 시간이 지나 토큰이 취소되면 Ollama와의 연결을 실제로 끊는지 진짜 소켓으로 확인한다.
+    // Ollama는 연결이 끊긴 것을 보고 계산을 멈춘다. 연결이 남아 있으면 Finora가 포기한 뒤에도 계속 계산한다
+    [Fact]
+    public async Task Cancellation_ClosesConnection_SoOllamaStops()
+    {
+        // TcpListener: 요청을 받기만 하고 답하지 않는 가짜 서버. 포트 0 = 비어 있는 포트를 알아서 고른다
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        var port = ((IPEndPoint)server.LocalEndpoint).Port;
+        using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        var client = new OllamaAiAnalysisClient(http,
+            Options.Create(new AiOptions { OllamaBaseUrl = $"http://127.0.0.1:{port}" }), NullLogger<OllamaAiAnalysisClient>.Instance);
+        using var cancel = new CancellationTokenSource();
+        // 테스트가 영원히 기다리지 않게 하는 안전장치
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        var call = client.CompleteAsync("시스템", "{}", AiReportParser.Schema, cancel.Token);
+        using var connection = await server.AcceptTcpClientAsync(guard.Token);
+        var stream = connection.GetStream();
+        var buffer = new byte[8192];
+        Assert.True(await stream.ReadAsync(buffer, guard.Token) > 0); // 요청이 도착했다
+
+        await cancel.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+        try
+        {
+            // 남은 요청 내용을 다 읽고 나면 0(상대가 연결을 닫음)이 온다. 안 닫혔으면 guard가 취소되어 테스트가 실패한다
+            while (await stream.ReadAsync(buffer, guard.Token) > 0) { }
+        }
+        catch (IOException)
+        {
+            // 연결이 강제로 끊김(RST) — 이것도 끊긴 것이다
+        }
     }
 }

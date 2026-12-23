@@ -27,13 +27,16 @@ public sealed class OllamaAiAnalysisClient(HttpClient http, IOptions<AiOptions> 
         // - think: false → 답하기 전 "생각" 단계를 끈다 (CPU에서 시간만 더 든다)
         // - format: JSON Schema → 답을 이 모양의 JSON으로만 만들게 한다 (구조화 출력. Claude의 OutputConfig.Format과 같은 역할)
         // - options: temperature(무작위성, 낮을수록 일정한 답 — 돈 계산이 아니라 AI 설정값이라 double), num_ctx(읽을 수 있는 길이), num_predict(답 최대 길이)
+        // - options.num_batch: 입력을 한 번에 몇 토큰씩 묶어 읽을지. 제한 시간이 지나면 토큰 취소 → 연결 끊김 → Ollama가 계산을 멈추는데,
+        //   읽던 묶음은 끝까지 읽고 나서야 멈춘다. 묶음이 크면(실측 1024) 느린 서버에서 취소한 뒤에도 한참 CPU를 쓴다.
+        //   256으로 줄이면 훨씬 빨리 멈추고, 답을 쓰는 속도는 그대로다
         var body = new
         {
             model = settings.OllamaModel,
             stream = false,
             think = false,
             format = schema,
-            options = new { temperature = 0.3, num_ctx = 8192, num_predict = 4096 },
+            options = new { temperature = 0.3, num_ctx = 8192, num_predict = 4096, num_batch = 256 },
             messages = new[]
             {
                 new { role = "system", content = systemPrompt },
