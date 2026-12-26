@@ -33,6 +33,7 @@ public class PostgresApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         // 시세 자동 갱신 끄기·키 비우기 (FinoraApiFactory 설명 참고)
         builder.DisableMarketData();
         builder.DisableAi();
+        builder.DisableFixedExpenseWorker();
     }
 
     // WebApplicationFactory에도 DisposeAsync가 있어서, IAsyncLifetime 쪽을 따로 구현한다. (명시적 인터페이스 구현)

@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
+import { useSearchParams } from 'react-router'
 import MonthNavigator from '@/components/common/MonthNavigator'
 import TransactionFormDialog from '@/components/transaction/TransactionFormDialog'
 import DailyTransactionList from '@/components/transaction/DailyTransactionList'
+import FixedExpenseTab from '@/components/transaction/FixedExpenseTab'
 import LedgerCalendar from '@/components/transaction/LedgerCalendar'
 import LedgerSummary from '@/components/transaction/LedgerSummary'
 import MonthlyBalanceTable from '@/components/transaction/MonthlyBalanceTable'
@@ -24,21 +26,25 @@ import {
 import type { NewTransaction, Transaction } from '@/types/transaction'
 import { getThisMonth, getToday, toDateKey, type YearMonth } from '@/utils/yearMonth'
 
-// 가계부 보기 방식. 목록·달력은 한 달 단위, 월별은 한 해의 12개월 요약
-type ViewMode = 'list' | 'calendar' | 'monthly'
+// 가계부 보기 방식. 목록·달력은 한 달 단위, 월별은 한 해의 12개월 요약, 고정지출은 매달 자동 기록할 항목 관리 (결정 D40)
+type ViewMode = 'list' | 'calendar' | 'monthly' | 'fixed'
 
 const VIEW_OPTIONS: { value: ViewMode; label: string }[] = [
   { value: 'list', label: '목록' },
   { value: 'calendar', label: '달력' },
   { value: 'monthly', label: '월별' },
+  { value: 'fixed', label: '고정지출' },
 ]
 
 function TransactionsPage() {
   // useState(getThisMonth): 함수 자체를 넘기면 처음 한 번만 실행된다 (getThisMonth()로 넘기면 그릴 때마다 실행됨)
   const [yearMonth, setYearMonth] = useState<YearMonth>(getThisMonth)
   const { year, month } = yearMonth
-  // 처음 열 때 보이는 탭. 달력으로 시작한다 (탭 순서는 그대로, 처음 값만 바꿈)
-  const [view, setView] = useState<ViewMode>('calendar')
+  // [useSearchParams] 주소의 ? 뒤 값(쿼리 문자열)을 읽는다. /transactions?tab=fixed 이면 get('tab')이 'fixed'
+  const [searchParams] = useSearchParams()
+  // 처음 열 때 보이는 탭. 달력으로 시작한다 (탭 순서는 그대로, 처음 값만 바꿈).
+  // 대시보드의 고정 지출 카드에서 왔으면(?tab=fixed) 고정지출 탭으로 시작한다
+  const [view, setView] = useState<ViewMode>(() => (searchParams.get('tab') === 'fixed' ? 'fixed' : 'calendar'))
 
   // [useQuery] 데이터 불러오기 (설명은 lib/queryClient.ts, SettingsPage 참고)
   // 이름표에 year, month가 들어 있어서, 월을 바꾸면 이름표가 달라져 그 달 데이터를 새로 불러온다.
@@ -141,10 +147,13 @@ function TransactionsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between gap-4">
+      {/* min-h-9: 고정지출 탭에서 월 이동 버튼이 사라져도 줄 높이가 그대로라 아래 탭이 움직이지 않는다 */}
+      <div className="flex min-h-9 items-center justify-between gap-4">
         <h1 className="text-2xl font-bold">가계부</h1>
-        {/* 월별 탭에서는 한 해씩 이동한다 */}
-        <MonthNavigator value={yearMonth} onChange={setYearMonth} unit={view === 'monthly' ? 'year' : 'month'} />
+        {/* 월별 탭에서는 한 해씩 이동한다. 고정지출은 특정 달의 내용이 아니라서 숨긴다 */}
+        {view !== 'fixed' && (
+          <MonthNavigator value={yearMonth} onChange={setYearMonth} unit={view === 'monthly' ? 'year' : 'month'} />
+        )}
       </div>
 
       {/* [Tabs] shadcn(Radix) 탭. value(지금 탭)는 우리 state가 쥐고, 탭을 누르면 onValueChange로 알려준다 (제어 컴포넌트).
@@ -152,21 +161,30 @@ function TransactionsPage() {
           onValueChange는 string을 주므로 ViewMode로 바꿔서 넣는다 (as: "이 값은 이 타입이다"라고 TypeScript에 알려주는 것.
             탭 value가 VIEW_OPTIONS에서만 나오므로 안전하다) */}
       <Tabs value={view} onValueChange={(value) => setView(value as ViewMode)} className="gap-6">
-        <div className="flex items-center justify-between gap-4">
+        {/* 탭 4개와 등록 버튼이 360px 휴대폰에서도 한 줄에 들어가도록 좁은 화면(max-sm)에서는 탭 여백을 줄인다.
+            flex-wrap: 더 좁으면 넘치지 않고 버튼이 다음 줄로 내려간다 */}
+        <div className="flex min-h-9 flex-wrap items-center justify-between gap-2">
           <TabsList>
             {VIEW_OPTIONS.map((option) => (
-              <TabsTrigger key={option.value} value={option.value}>
+              <TabsTrigger key={option.value} value={option.value} className="max-sm:px-2">
                 {option.label}
               </TabsTrigger>
             ))}
           </TabsList>
-          <Button onClick={openAddForm}>
-            <Plus />
-            거래 등록
-          </Button>
+          {/* 고정지출 탭에는 그 탭의 등록 버튼이 따로 있다 */}
+          {view !== 'fixed' && (
+            <Button onClick={openAddForm}>
+              <Plus />
+              거래 등록
+            </Button>
+          )}
         </div>
 
-        {loadError ? (
+        {view === 'fixed' ? (
+          <TabsContent value="fixed">
+            <FixedExpenseTab categories={categories} accounts={accounts} />
+          </TabsContent>
+        ) : loadError ? (
           <p role="alert" className="text-destructive">
             {loadError.message}
           </p>

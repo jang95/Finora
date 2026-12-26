@@ -54,6 +54,10 @@ builder.Services.AddScoped<RegistrationService>();
 builder.Services.AddScoped<PasswordService>();
 builder.Services.AddScoped<CategoryService>();
 builder.Services.AddScoped<TransactionService>();
+builder.Services.AddScoped<FixedExpenseService>();
+// 고정 지출 자동 기록 (결정 D40): 1시간마다 확인하는 작업자 + 사용자 한 명분을 적는 서비스
+builder.Services.AddScoped<FixedExpenseRecorder>();
+builder.Services.AddHostedService<FixedExpenseWorker>();
 builder.Services.AddScoped<StatisticsService>();
 builder.Services.AddScoped<SavingService>();
 builder.Services.AddScoped<AccountService>();

@@ -17,6 +17,7 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
     public DbSet<InviteCode> InviteCodes => Set<InviteCode>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Transaction> Transactions => Set<Transaction>();
+    public DbSet<FixedExpense> FixedExpenses => Set<FixedExpense>();
     public DbSet<Saving> Savings => Set<Saving>();
     public DbSet<SavingEntry> SavingEntries => Set<SavingEntry>();
     public DbSet<Account> Accounts => Set<Account>();
@@ -107,6 +108,36 @@ public class FinoraDbContext(DbContextOptions<FinoraDbContext> options, CurrentU
             e.HasOne(x => x.ToAccount)
                 .WithMany()
                 .HasForeignKey(x => x.ToAccountId)
+                .OnDelete(DeleteBehavior.NoAction);
+            // 고정 지출을 지워도 이미 적힌 거래는 남기고 연결만 끊는다 (SetNull, 결정 D40)
+            e.HasOne(x => x.FixedExpense)
+                .WithMany()
+                .HasForeignKey(x => x.FixedExpenseId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            e.HasQueryFilter(x => x.UserId == CurrentUserId);
+        });
+
+        // 고정 지출 (결정 D40)
+        modelBuilder.Entity<FixedExpense>(e =>
+        {
+            // IsRowVersion: 저장할 때 버전을 비교한다 (FixedExpense.Version 설명 참고)
+            e.Property(x => x.Version).IsRowVersion();
+            e.Property(x => x.Name).HasMaxLength(50);
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.HasIndex(x => x.UserId);
+            e.HasOne<FinoraUser>()
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+            // 고정 지출에서 쓰는 카테고리·계좌는 지울 수 없다 (NoAction 이유는 Transaction → Category 설명 참고)
+            e.HasOne(x => x.Category)
+                .WithMany()
+                .HasForeignKey(x => x.CategoryId)
+                .OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.Account)
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
                 .OnDelete(DeleteBehavior.NoAction);
 
             e.HasQueryFilter(x => x.UserId == CurrentUserId);

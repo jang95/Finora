@@ -83,6 +83,12 @@ export function formatMonthDay(date: string): string {
   return `${month}월 ${day}일`
 }
 
+// 자리가 아주 좁은 곳(휴대폰의 대시보드 카드)에 쓰는 짧은 날짜. '2026-12-28' → "12/28"
+export function formatShortDate(date: string): string {
+  const [, month, day] = date.split('-').map(Number)
+  return `${month}/${day}`
+}
+
 // 소수 여섯째 자리까지 (주식 수량·단가. 해외 소수점 거래는 0.5주처럼 소수가 있다)
 const decimalFormatter = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 6 })
 

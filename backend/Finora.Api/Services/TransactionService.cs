@@ -140,7 +140,7 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
     // internal: 같은 프로젝트(Finora.Api) 안에서만 쓸 수 있다. 대시보드의 최근 거래(StatisticsService)도 같은 변환을 쓴다.
     internal static readonly System.Linq.Expressions.Expression<Func<Transaction, TransactionResponse>> ToResponse =
         t => new TransactionResponse(t.Id, t.Date, t.Type, t.CategoryId, t.Category!.Name, t.Amount, t.Memo, t.AccountId, t.Account!.Name,
-            t.ToAccountId, t.ToAccount!.Name);
+            t.ToAccountId, t.ToAccount!.Name, t.FixedExpenseId);
 
     private async Task<TransactionResponse> GetResponseAsync(int id, CancellationToken cancellationToken) =>
         await db.Transactions.Where(t => t.Id == id).Select(ToResponse).SingleAsync(cancellationToken);
@@ -159,6 +159,8 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
         transaction.Amount = request.Amount!.Value;
         // 공백만 있는 메모는 저장하지 않는다(null)
         transaction.Memo = string.IsNullOrWhiteSpace(request.Memo) ? null : request.Memo.Trim();
+        // 고정 지출이 적은 거래를 수입·이체로 바꾸면 더 이상 고정 지출이 아니다 (결정 D40)
+        if (transaction.Type != TransactionType.Expense) transaction.FixedExpenseId = null;
         transaction.UpdatedAt = now;
     }
 
