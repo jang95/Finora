@@ -111,6 +111,9 @@ public class CategoryService(FinoraDbContext db, CurrentUser currentUser)
         // 거래에서 쓰는 카테고리는 지울 수 없다. 지우면 그 거래들이 "미분류"가 되어 통계가 틀어진다.
         if (await db.Transactions.AnyAsync(t => t.CategoryId == id, cancellationToken))
             return ServiceResult<bool>.Conflict("거래에서 사용 중인 카테고리는 삭제할 수 없습니다.");
+        // 고정 지출이 매달 이 카테고리로 거래를 만든다 (결정 D40)
+        if (await db.FixedExpenses.AnyAsync(f => f.CategoryId == id, cancellationToken))
+            return ServiceResult<bool>.Conflict("고정 지출에서 사용 중인 카테고리는 삭제할 수 없습니다.");
 
         db.Categories.Remove(category);
         await db.SaveChangesAsync(cancellationToken);

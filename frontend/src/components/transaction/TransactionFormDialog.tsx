@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import AccountSelect from '@/components/common/AccountSelect'
+import CategorySelect from '@/components/common/CategorySelect'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -23,12 +24,10 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { FEATURES } from '@/config/features'
 import type { Account } from '@/types/asset'
 import type { Category } from '@/types/category'
 import type { NewTransaction, Transaction, TransactionType } from '@/types/transaction'
-import { flattenCategoryTree, getCategoryPath } from '@/utils/categoryTree'
 import { formatAmount, formatFullDate } from '@/utils/format'
 import { getToday } from '@/utils/yearMonth'
 
@@ -118,11 +117,6 @@ function TransactionForm({
   const [error, setError] = useState('')
 
   const isTransfer = type === 'Transfer'
-  // 지금 고른 종류(수입/지출)의 카테고리만, 부모 바로 아래에 자식이 오는 트리 순서로 보여준다 (파생 값). 이체는 카테고리가 없다.
-  // 대분류·중분류도 고를 수 있다 (결정 D23)
-  const categoryOptions = flattenCategoryTree(categories.filter((c) => c.type === type))
-  // 고른 카테고리의 전체 경로. 목록에는 가장 아래 이름만 보이므로, 여기서 어디에 속한 것인지 확인한다
-  const categoryPath = categoryId === '' ? [] : getCategoryPath(categories, Number(categoryId))
   // 같은 계좌로 이체할 수는 없다. 둘 다 고른 뒤에만 오류로 본다 (고르는 중에는 빈 값이라 같을 수 있음)
   const isSameAccount = isTransfer && accountId !== '' && accountId === toAccountId
 
@@ -243,30 +237,16 @@ function TransactionForm({
           [조건부 렌더링] {조건 && (화면)}: 조건이 true면 화면을 그리고, false면 아무것도 그리지 않는다.
             둘 중 하나를 그릴 때는 {조건 ? (A) : (B)} 를 쓴다 (아래 Label 참고).
             주의: 조건이 숫자 0이면 0이 그대로 화면에 찍힌다. 그래서 조건은 true/false 값으로 쓴다. */}
-      {!isTransfer && (
+      {type !== 'Transfer' && (
         <div className="flex flex-col gap-2">
           <Label htmlFor="category">카테고리</Label>
-          <NativeSelect
+          <CategorySelect
             id="category"
-            className="w-full"
-            required
+            categories={categories}
+            type={type}
             value={categoryId}
-            onChange={(event) => setCategoryId(event.target.value)}
-          >
-            {/* value=""인 첫 옵션 + required: 아무것도 안 고르면 제출이 막힌다 */}
-            <NativeSelectOption value="">선택하세요</NativeSelectOption>
-            {/* 기본 선택창(<select>)의 항목은 글자만 넣을 수 있어서, 들여쓰기는 공백 글자로 한다.
-                '\u00A0'(줄바꿈 없는 공백): 보통 공백은 HTML이 여러 개를 하나로 합쳐 버리지만 이 공백은 그대로 남는다 */}
-            {categoryOptions.map(({ category, depth }) => (
-              <NativeSelectOption key={category.id} value={category.id}>
-                {depth === 1 ? category.name : `${'\u00A0'.repeat((depth - 1) * 4)}└ ${category.name}`}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-          {/* 하위 분류를 골랐을 때만 경로를 보여준다 (대분류만 고르면 경로가 이름과 같다) */}
-          {categoryPath.length > 1 && (
-            <p className="text-sm text-muted-foreground">{categoryPath.join(' › ')}</p>
-          )}
+            onChange={setCategoryId}
+          />
         </div>
       )}
 

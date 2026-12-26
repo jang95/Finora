@@ -582,6 +582,41 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
         Assert.True(statusA.GetProperty("consented").GetBoolean());
     }
 
+    [Fact]
+    public async Task FixedExpenses_OtherUserCannotSeeUpdateDeleteOrLink()
+    {
+        var clientA = await RegisterAndLoginAsync();
+        var clientB = await RegisterAndLoginAsync();
+        var foodA = (await clientA.GetFromJsonAsync<List<CategoryDto>>("/api/categories"))!.Single(c => c.Name == "식비").Id;
+        var foodB = (await clientB.GetFromJsonAsync<List<CategoryDto>>("/api/categories"))!.Single(c => c.Name == "식비").Id;
+        var account = await clientA.PostAsJsonAsync("/api/accounts", new { name = "A의 통장", type = "Bank", openingBalance = 0, openingDate = "2026-01-01" });
+        var accountA = (await account.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var created = await clientA.PostAsJsonAsync("/api/fixed-expenses", new { name = "A의 구독", amount = 10000, paymentDay = 5, categoryId = foodA });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+
+        // B: 목록·합계에 없고, A의 Id로 수정·삭제하면 404
+        var listB = await clientB.GetFromJsonAsync<JsonElement>("/api/fixed-expenses");
+        Assert.Equal(0, listB.GetProperty("items").GetArrayLength());
+        Assert.Equal(0m, listB.GetProperty("monthlyTotal").GetDecimal());
+        var upcomingB = await clientB.GetFromJsonAsync<JsonElement>("/api/fixed-expenses/upcoming");
+        Assert.Equal(0, upcomingB.GetProperty("upcoming").GetArrayLength());
+        var update = await clientB.PutAsJsonAsync($"/api/fixed-expenses/{id}", new { name = "B가 바꿈", amount = 1, paymentDay = 1, categoryId = foodB });
+        Assert.Equal(HttpStatusCode.NotFound, update.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/fixed-expenses/{id}")).StatusCode);
+
+        // B: A의 카테고리·계좌를 자기 고정 지출에 연결할 수 없다
+        var linkCategory = await clientB.PostAsJsonAsync("/api/fixed-expenses", new { name = "B", amount = 1, paymentDay = 1, categoryId = foodA });
+        var linkAccount = await clientB.PostAsJsonAsync("/api/fixed-expenses", new { name = "B", amount = 1, paymentDay = 1, categoryId = foodB, accountId = accountA });
+        Assert.Equal(HttpStatusCode.BadRequest, linkCategory.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, linkAccount.StatusCode);
+
+        // A의 것은 그대로
+        var itemA = (await clientA.GetFromJsonAsync<JsonElement>("/api/fixed-expenses")).GetProperty("items")[0];
+        Assert.Equal("A의 구독", itemA.GetProperty("name").GetString());
+        Assert.Equal(10000m, itemA.GetProperty("amount").GetDecimal());
+    }
+
     // ---- 테스트 도우미 ----
 
     // AI 분석은 뒤에서 만들어진다 (결정 D39) → 상태가 generating이 아닐 때까지 GET으로 확인 (최대 30초)

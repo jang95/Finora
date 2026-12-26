@@ -42,6 +42,11 @@ public class Transaction
 
     public string? Memo { get; set; }
 
+    // 고정 지출이 자동으로 적은 거래면 그 고정 지출의 Id (결정 D40). 직접 적은 거래는 null
+    public int? FixedExpenseId { get; set; }
+
+    public FixedExpense? FixedExpense { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }

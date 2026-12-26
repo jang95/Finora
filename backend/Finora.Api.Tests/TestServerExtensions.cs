@@ -76,6 +76,10 @@ public static class TestServerExtensions
         return id;
     }
 
+    // 고정 지출 작업자를 끈다 (결정 D40). 테스트 도중 뒤에서 거래가 생기지 않게 하고, 필요한 테스트는 RunOnceAsync를 직접 부른다
+    public static IWebHostBuilder DisableFixedExpenseWorker(this IWebHostBuilder builder) =>
+        builder.UseSetting("FixedExpenses:RecordEnabled", "false");
+
     // 시세 API 설정을 "꺼짐"으로 덮는다. 테스트 서버가 실제 외부 API를 부르지 않게 한다 (결정 D37)
     public static IWebHostBuilder DisableMarketData(this IWebHostBuilder builder) => builder
         .UseSetting("MarketData:RefreshEnabled", "false")

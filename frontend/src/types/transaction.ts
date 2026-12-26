@@ -17,11 +17,13 @@ export interface Transaction {
   categoryName?: string
   amount: number // 항상 양수. 수입/지출 구분은 type으로 한다.
   memo?: string
+  // 고정 지출이 자동으로 적은 거래에만 있다 (결정 D40)
+  fixedExpenseId?: number
 }
 
 // 등록할 때 보내는 값. id와 이름(accountName 등)은 저장하는 쪽(지금은 service, 나중엔 Backend)이 채운다.
 // Omit<T, 키들>: T에서 해당 속성만 뺀 타입을 만든다. 같은 속성을 두 번 적지 않아도 된다.
-export type NewTransaction = Omit<Transaction, 'id' | 'accountName' | 'toAccountName' | 'categoryName'>
+export type NewTransaction = Omit<Transaction, 'id' | 'accountName' | 'toAccountName' | 'categoryName' | 'fixedExpenseId'>
 
 // 하루치 거래와 그날 합계 (이체는 합계에 넣지 않음). 가계부 목록의 날짜 묶음과 달력 칸에 쓴다.
 export interface DailyTransactions {

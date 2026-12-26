@@ -46,7 +46,13 @@ function TransactionRow({ transaction: t, onClick, showDate = false }: Transacti
       </span>
       {/* flex-1: 아이콘과 금액 사이의 남는 폭을 모두 차지한다 */}
       <div className="min-w-0 flex-1">
-        <p className="font-medium">{isTransfer ? '이체' : t.categoryName}</p>
+        <p className="flex items-center gap-1.5 font-medium">
+          <span className="truncate">{isTransfer ? '이체' : t.categoryName}</span>
+          {/* 고정 지출이 자동으로 적은 거래 표시 (결정 D40) */}
+          {t.fixedExpenseId !== undefined && (
+            <span className="shrink-0 rounded-md bg-primary/10 px-1.5 py-0.5 text-xs text-primary">고정</span>
+          )}
+        </p>
         {/* truncate: 너무 길면 한 줄에서 ...으로 자른다 (모바일 대비) */}
         <p className="truncate text-sm text-muted-foreground">{detail}</p>
       </div>

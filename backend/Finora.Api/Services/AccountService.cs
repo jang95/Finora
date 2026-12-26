@@ -128,6 +128,9 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
         // 주식 종목도 같다 (DB도 NoAction으로 막는다, 결정 D31)
         if (await db.Stocks.AnyAsync(s => s.AccountId == id, cancellationToken))
             return ServiceResult<bool>.Conflict("주식 종목이 있는 계좌는 삭제할 수 없습니다. 더 이상 사용하지 않는 계좌로 바꾸세요.");
+        // 고정 지출의 결제 계좌도 같다 (결정 D40)
+        if (await db.FixedExpenses.AnyAsync(f => f.AccountId == id, cancellationToken))
+            return ServiceResult<bool>.Conflict("고정 지출에 연결된 계좌는 삭제할 수 없습니다. 고정 지출의 계좌를 먼저 바꾸세요.");
 
         db.Accounts.Remove(account);
         await db.SaveChangesAsync(cancellationToken);
@@ -245,6 +248,11 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
         if (exceptId is { } id && request.Type != AccountType.Brokerage
             && await db.Stocks.AnyAsync(s => s.AccountId == id, cancellationToken))
             return (nameof(request.Type), "주식 종목이 있는 계좌는 증권 계좌로 두어야 합니다.");
+
+        // 진행 중인 고정 지출이 쓰는 계좌를 "사용 안 함"으로 바꾸면 매달 그 계좌로 거래가 계속 적힌다 (결정 D40)
+        if (exceptId is { } accountId && request.IsActive == false
+            && await db.FixedExpenses.AnyAsync(f => f.AccountId == accountId && f.IsActive, cancellationToken))
+            return (nameof(request.IsActive), "진행 중인 고정 지출에 연결된 계좌입니다. 고정 지출의 계좌를 바꾸거나 일시정지하세요.");
 
         if (request.OpeningDate!.Value > KoreaTime.Today(time))
             return (nameof(request.OpeningDate), "기준일은 오늘까지 선택할 수 있습니다.");

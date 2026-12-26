@@ -6,6 +6,7 @@ import MoneyText from '@/components/common/MoneyText'
 import PeriodPicker from '@/components/common/PeriodPicker'
 import SavingsSummaryCard from '@/components/saving/SavingsSummaryCard'
 import InvestmentSummaryCard from '@/components/stock/InvestmentSummaryCard'
+import FixedExpenseSummaryCard from '@/components/transaction/FixedExpenseSummaryCard'
 import TransactionRow from '@/components/transaction/TransactionRow'
 import CategoryDonutWidget from '@/components/statistics/CategoryDonutWidget'
 import MonthlyTotalsWidget from '@/components/statistics/MonthlyTotalsWidget'
@@ -183,6 +184,8 @@ function DashboardPage() {
       <SavingsSummaryCard period={period} />
       {/* 주식이 없으면 그리지 않는다 (InvestmentSummaryCard 설명 참고) */}
       <InvestmentSummaryCard />
+      {/* 고정 지출이 없으면 그리지 않는다 */}
+      <FixedExpenseSummaryCard />
 
       <div className="grid min-w-0 gap-4 lg:grid-cols-2">
         <CategoryDonutWidget period={period} />
