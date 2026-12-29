@@ -36,6 +36,16 @@ public class CategoriesController(CategoryService categories) : ControllerBase
         return result.Value!;
     }
 
+    // PUT /api/categories/{id}/statistics — 카테고리 순위 통계에서 빼기 / 다시 넣기 (결정 D43)
+    [HttpPut("{id:int}/statistics")]
+    public async Task<ActionResult<CategoryResponse>> SetStatistics(int id, [FromBody] SetCategoryStatisticsRequest request, CancellationToken cancellationToken)
+    {
+        var result = await categories.SetExcludedFromStatisticsAsync(id, request.Excluded, cancellationToken);
+        if (result.IsNotFound) return NotFound();
+        if (result.Errors is not null) return this.ValidationErrors(result.Errors);
+        return result.Value!;
+    }
+
     // DELETE /api/categories/{id} — 삭제. 204 No Content
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken)

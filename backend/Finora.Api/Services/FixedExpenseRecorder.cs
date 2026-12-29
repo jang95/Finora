@@ -53,7 +53,7 @@ public class FixedExpenseRecorder(FinoraDbContext db, TimeProvider time, ILogger
     }
 
     // 기록일이 until까지인 결제를 거래로 추가하고 다음 결제일을 옮긴다. 저장(SaveChanges)은 부르는 쪽이 한다.
-    // FixedExpenseService도 수정 내용을 적용하기 전에 밀린 결제를 옛 값으로 적으려고 부른다
+    // FixedExpenseService도 부른다: 등록할 때 이미 지난 이번 달 결제를 적고, 수정할 때 밀린 결제를 옛 값으로 먼저 적는다
     internal static int AddDueTransactions(FinoraDbContext db, FixedExpense fixedExpense, DateOnly until)
     {
         var count = 0;
@@ -71,7 +71,9 @@ public class FixedExpenseRecorder(FinoraDbContext db, TimeProvider time, ILogger
                 AccountId = fixedExpense.AccountId,
                 Amount = fixedExpense.Amount,
                 Memo = fixedExpense.Name,
-                FixedExpenseId = fixedExpense.Id,
+                // Id 대신 객체를 연결한다: 등록과 함께 적을 때는 고정 지출의 Id가 아직 없다(DB가 저장할 때 정한다).
+                // 탐색 속성으로 이어 두면 EF Core가 고정 지출을 먼저 저장하고 그 Id를 FixedExpenseId에 넣어 준다
+                FixedExpense = fixedExpense,
                 CreatedAt = now,
                 UpdatedAt = now,
             });

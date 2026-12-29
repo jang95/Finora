@@ -10,6 +10,8 @@ export interface Category {
   type: CategoryType
   // 상위 카테고리 id. 대분류는 null. (Backend가 평평한 목록으로 보내고, utils/categoryTree.ts가 트리로 만든다)
   parentId: number | null
+  // 카테고리 순위 통계에서 뺐는지 (결정 D43). 하위 분류도 함께 빠진다
+  excludedFromStatistics: boolean
 }
 
 // 카테고리 추가 입력값. id는 Backend가 정한다.

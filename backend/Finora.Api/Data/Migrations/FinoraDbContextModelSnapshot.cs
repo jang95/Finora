@@ -137,6 +137,9 @@ namespace Finora.Api.Data.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("ExcludedFromStatistics")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -351,6 +354,9 @@ namespace Finora.Api.Data.Migrations
 
                     b.Property<int>("PaymentDay")
                         .HasColumnType("integer");
+
+                    b.Property<DateOnly?>("StartMonth")
+                        .HasColumnType("date");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");

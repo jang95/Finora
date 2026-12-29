@@ -36,6 +36,7 @@ public class AddStockDividendIncomeMigrationTests : IAsyncLifetime
         await using var check = CreateDb();
         var dividends = await check.Categories.IgnoreQueryFilters()
             .Where(c => c.Name == "배당" && c.Type == CategoryType.Income && c.ParentId == null)
+            .Select(c => new { c.UserId, c.SortOrder }) // 나중에 추가된 컬럼은 이 시점의 DB에 없어서 필요한 것만 읽는다
             .ToListAsync();
 
         Assert.Equal(4, dividends.Single(c => c.UserId == withDefaults).SortOrder);
@@ -54,12 +55,7 @@ public class AddStockDividendIncomeMigrationTests : IAsyncLifetime
     private static async Task<string> AddUserAsync(FinoraDbContext db, params string[] incomeNames)
     {
         var userId = await db.InsertUserWithOriginalColumnsAsync();
-        var now = DateTime.UtcNow;
-        db.Categories.AddRange(incomeNames.Select((name, index) => new Category
-        {
-            UserId = userId, Name = name, Type = CategoryType.Income, SortOrder = index, CreatedAt = now, UpdatedAt = now,
-        }));
-        await db.SaveChangesAsync();
+        await db.InsertIncomeCategoriesWithOriginalColumnsAsync(userId, incomeNames);
         return userId;
     }
 }

@@ -3,6 +3,7 @@ import { ChevronRight, Layers } from 'lucide-react'
 import { seriesColor } from '@/components/statistics/categorySeries'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import MoneyText from '@/components/common/MoneyText'
+import CategoryFilterDialog from '@/components/statistics/CategoryFilterDialog'
 import WidgetCard from '@/components/statistics/WidgetCard'
 import type { WidgetProps } from '@/components/statistics/widgets'
 import { Button } from '@/components/ui/button'
@@ -39,6 +40,7 @@ function CategoryExpenseWidget({ period }: WidgetProps) {
     <WidgetCard
       icon={Layers}
       tone="orange"
+      action={<CategoryFilterDialog />}
       title="카테고리별 지출"
       description={`${formatPeriod(period)} 지출 비중`}
       isStale={categoryQuery.isPlaceholderData}

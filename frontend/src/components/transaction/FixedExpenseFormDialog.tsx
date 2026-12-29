@@ -29,6 +29,7 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import type { Account } from '@/types/asset'
 import type { Category } from '@/types/category'
 import type { FixedExpense, FixedExpenseInput } from '@/types/fixedExpense'
+import { addMonths, getThisMonth, getToday, toDateKey } from '@/utils/yearMonth'
 
 // 1 ~ 31. Array.from({ length: 31 }, (_, i) => i + 1): 길이 31인 배열을 만들고 각 자리에 순번+1을 넣는다
 const PAYMENT_DAYS = Array.from({ length: 31 }, (_, index) => index + 1)
@@ -81,9 +82,20 @@ function FixedExpenseForm({
   const [categoryId, setCategoryId] = useState(fixedExpense?.categoryId.toString() ?? '')
   const [accountId, setAccountId] = useState(fixedExpense?.accountId?.toString() ?? '')
   const [moveToBusinessDay, setMoveToBusinessDay] = useState(fixedExpense?.moveToBusinessDay ?? false)
+  // 시작하는 달 (등록할 때만, 결정 D42). ''는 "아직 직접 고르지 않음" → 결제일에 맞춰 아래에서 기본값을 정한다
+  const [chosenStartMonth, setChosenStartMonth] = useState('')
   const [isActive, setIsActive] = useState(fixedExpense?.isActive ?? true)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
+
+  // 이번 달부터 12개월. 값은 그달 1일('2026-12-01')
+  const thisMonth = getThisMonth()
+  const startMonths = Array.from({ length: 12 }, (_, index) => addMonths(thisMonth, index))
+  // 이번 달 결제일이 지났으면 기본값은 다음 달: 이미 가계부에 직접 적은 지출과 겹치지 않게 한다.
+  // [파생 값] 다른 state로 계산할 수 있는 값은 state로 만들지 않는다. 결제일을 바꾸면 기본값도 저절로 따라간다
+  const isPassed = paymentDay !== '' && Number(paymentDay) < Number(getToday().slice(8))
+  const startMonth = chosenStartMonth || toDateKey(startMonths[isPassed ? 1 : 0], 1)
+  const startsThisMonth = startMonth === toDateKey(thisMonth, 1)
 
   // 사용 중인 계좌 + 이미 연결된 계좌 (TransactionFormDialog 설명 참고)
   const accountOptions = accounts.filter((a) => a.isActive || a.id === fixedExpense?.accountId)
@@ -113,6 +125,7 @@ function FixedExpenseForm({
           accountId: accountId === '' ? undefined : Number(accountId),
           moveToBusinessDay,
           isActive,
+          startMonth: fixedExpense === null ? startMonth : undefined,
         }),
       '저장하지 못했습니다.',
     )
@@ -155,11 +168,11 @@ function FixedExpenseForm({
             </NativeSelectOption>
           ))}
         </NativeSelect>
-        <p id="paymentDayHelp" className="text-sm break-keep text-muted-foreground">
-          {Number(paymentDay) > 28
-            ? `${paymentDay}일이 없는 달에는 그달 마지막 날에 기록합니다.`
-            : '이번 달 결제일이 이미 지났으면 다음 달부터 기록합니다.'}
-        </p>
+        {Number(paymentDay) > 28 && (
+          <p id="paymentDayHelp" className="text-sm break-keep text-muted-foreground">
+            {paymentDay}일이 없는 달에는 그달 마지막 날에 기록합니다.
+          </p>
+        )}
         <div className="flex items-center gap-2 py-1">
           <Checkbox
             id="moveToBusinessDay"
@@ -173,6 +186,33 @@ function FixedExpenseForm({
           통신비·보험료처럼 자동이체로 나가면 켜세요. 카드로 결제하는 구독은 보통 휴일에도 결제됩니다.
         </p>
       </div>
+
+      {/* 이미 등록한 항목은 시작한 뒤일 수 있어 등록할 때만 고른다 */}
+      {fixedExpense === null && (
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="startMonth">시작하는 달</Label>
+          <NativeSelect
+            id="startMonth"
+            className="w-full"
+            aria-describedby="startMonthHelp"
+            value={startMonth}
+            onChange={(event) => setChosenStartMonth(event.target.value)}
+          >
+            {startMonths.map((month, index) => (
+              <NativeSelectOption key={toDateKey(month, 1)} value={toDateKey(month, 1)}>
+                {month.year}년 {month.month}월{index === 0 ? ' (이번 달)' : index === 1 ? ' (다음 달)' : ''}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          <p id="startMonthHelp" className="text-sm break-keep text-muted-foreground">
+            {!isPassed
+              ? '고른 달의 결제일부터 기록합니다.'
+              : startsThisMonth
+                ? '이번 달 결제일이 지나서 그 결제도 가계부에 기록합니다. 이미 직접 적었다면 다음 달을 고르세요.'
+                : '이번 달 결제일은 지났습니다. 이번 달 지출도 기록하려면 이번 달을 고르세요.'}
+          </p>
+        </div>
+      )}
 
       <div className="flex flex-col gap-2">
         <Label htmlFor="fixedCategory">카테고리</Label>

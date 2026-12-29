@@ -413,6 +413,51 @@ public class StatisticsApiTests(PostgresApiFactory factory) : IClassFixture<Post
     private static async Task<List<MonthlyTotalDto>> MonthlyAsync(HttpClient client, string from, string to) =>
         (await client.GetFromJsonAsync<List<MonthlyTotalDto>>($"/api/statistics/monthly?from={from}&to={to}"))!;
 
+    private record SharesWithExcludedDto(decimal Total, decimal ExcludedTotal, List<ShareDto> Items);
+
+    // 통계에서 뺀 카테고리 (결정 D43): 다음 순위가 올라오고 비율은 남은 금액 기준. 총지출은 그대로
+    [Fact]
+    public async Task ExcludedCategory_IsReplacedByNextRankAndRatiosAreRecalculated()
+    {
+        const string period = "from=2026-10-01&to=2026-10-31";
+        var (client, food, _) = await NewUserAsync();
+        // 대분류 6개가 아니라 top=1로 "다음 순위가 올라오는지" 확인한다. 식비의 하위 분류도 함께 빠져야 한다
+        var foodChild = await CreateCategoryAsync(client, "가족 생활비", food);
+        var transport = await CategoryIdAsync(client, "교통");
+        var culture = await CategoryIdAsync(client, "문화·여가");
+        await CreateAsync(client, "2026-10-01", "Expense", food, 1000);
+        await CreateAsync(client, "2026-10-02", "Expense", foodChild, 900000);
+        await CreateAsync(client, "2026-10-03", "Expense", transport, 750);
+        await CreateAsync(client, "2026-10-04", "Expense", culture, 250);
+        Task<SharesWithExcludedDto?> TopAsync() => client.GetFromJsonAsync<SharesWithExcludedDto>($"/api/statistics/categories/top?{period}&top=1");
+        Assert.Equal(("식비", 0m), ((await TopAsync())!.Items[0].Name, (await TopAsync())!.ExcludedTotal));
+
+        (await client.PutAsJsonAsync($"/api/categories/{food}/statistics", new { excluded = true })).EnsureSuccessStatusCode();
+
+        var shares = (await TopAsync())!;
+        Assert.Equal((1000m, 901000m), (shares.Total, shares.ExcludedTotal));
+        Assert.Equal([new ShareDto(transport, "교통", 750m, 75m), new ShareDto(null, "기타", 250m, 25m)], shares.Items);
+        Assert.Equal(["교통", "문화·여가"], (await CategoriesAsync(client, "2026-10-01", "2026-10-31")).Select(c => c.CategoryName));
+        var monthly = await client.GetFromJsonAsync<CategoryMonthlyDto>($"/api/statistics/categories/monthly?{period}&top=1");
+        Assert.Equal(["교통", "기타"], monthly!.Series.Select(s => s.Name));
+        var largest = await client.GetFromJsonAsync<List<TransactionDto>>($"/api/statistics/top-expenses?{period}");
+        Assert.Equal([750m, 250m], largest!.Select(t => t.Amount));
+        Assert.Equal(902000m, (await SummaryAsync(client, "2026-10-01", "2026-10-31")).Expense);
+
+        // 하위 분류만 빼면 상위 카테고리는 남은 금액으로 보인다
+        await client.PutAsJsonAsync($"/api/categories/{food}/statistics", new { excluded = false });
+        await client.PutAsJsonAsync($"/api/categories/{foodChild}/statistics", new { excluded = true });
+        Assert.Equal(new ShareDto(food, "식비", 1000m, 50m), (await TopAsync())!.Items[0]);
+    }
+
+    [Fact]
+    public async Task ExcludeCategory_RejectsIncomeAndMissingValue()
+    {
+        var (client, food, salary) = await NewUserAsync();
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync($"/api/categories/{salary}/statistics", new { excluded = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync($"/api/categories/{food}/statistics", new { })).StatusCode);
+    }
+
     private async Task<(HttpClient Client, int Food, int Salary)> NewUserAsync()
     {
         var client = await _server.RegisterAndLoginAsync();

@@ -47,8 +47,10 @@ public class StatisticsService(FinoraDbContext db)
     // 기간의 카테고리별 지출 (금액 큰 순). 한 번에 한 단계만 돌려준다. (결정 D23)
     // parentId == null: 대분류별. 하위 분류의 지출도 자기 대분류에 합친다.
     // parentId == 5: 5번 카테고리 바로 아래 단계별 + 5번에 직접 기록한 지출("세부 없음") 묶음.
+    // includeExcluded: 사용자가 통계에서 뺀 카테고리도 넣을지 (결정 D43). 화면은 빼고(기본값),
+    //   AI 분석은 넣는다 — 함께 보내는 총지출과 카테고리 합계가 맞아야 하기 때문
     public async Task<ServiceResult<List<CategoryExpenseResponse>>> GetCategoryExpensesAsync(
-        DateOnly from, DateOnly to, int? parentId, CancellationToken cancellationToken)
+        DateOnly from, DateOnly to, int? parentId, CancellationToken cancellationToken, bool includeExcluded = false)
     {
         var error = ValidatePeriod<List<CategoryExpenseResponse>>(from, to);
         if (error is not null) return error;
@@ -64,8 +66,8 @@ public class StatisticsService(FinoraDbContext db)
         var parentIds = categories.Values.Where(c => c.ParentId is not null).Select(c => c.ParentId!.Value).ToHashSet();
 
         // 1) 카테고리별 지출 합계는 DB에서 GROUP BY로 계산한다. (금액 계산은 decimal, 결정 D4)
-        var sums = await db.Transactions
-            .Where(t => t.Date >= from && t.Date <= to && t.Type == TransactionType.Expense)
+        var periodExpenses = includeExcluded ? PeriodExpenses(from, to) : await RankedExpensesAsync(from, to, cancellationToken);
+        var sums = await periodExpenses
             .GroupBy(t => t.CategoryId)
             .Select(g => new { CategoryId = g.Key, Amount = g.Sum(t => t.Amount) })
             .ToListAsync(cancellationToken);
@@ -182,6 +184,8 @@ public class StatisticsService(FinoraDbContext db)
             .ThenBy(x => rootNames[x.Root])
             .ToList();
         var total = totals.Sum(x => x.Amount);
+        // 뺀 금액 = 기간의 실제 지출 − 순위에 든 지출. 화면이 "얼마를 뺐는지" 알려준다
+        var excludedTotal = await PeriodExpenses(from, to).SumAsync(t => t.Amount, cancellationToken) - total;
 
         var items = totals.Take(top)
             .Select(x => new CategoryShareResponse(x.Root == 0 ? null : x.Root, rootNames[x.Root], x.Amount, Ratio(x.Amount, total)))
@@ -191,7 +195,7 @@ public class StatisticsService(FinoraDbContext db)
         if (other > 0)
             items.Add(new CategoryShareResponse(null, OtherName, other, Ratio(other, total)));
 
-        return ServiceResult<CategorySharesResponse>.Ok(new CategorySharesResponse(total, items));
+        return ServiceResult<CategorySharesResponse>.Ok(new CategorySharesResponse(total, excludedTotal, items));
     }
 
     // 위젯 ⑦ 쌓은 막대: 기간에 걸친 달마다 대분류 상위 top개 + "기타"의 지출
@@ -275,8 +279,7 @@ public class StatisticsService(FinoraDbContext db)
         if (count < 1 || count > MaxTopExpenses)
             return ServiceResult<List<TransactionResponse>>.Invalid("count", $"count는 1~{MaxTopExpenses} 사이여야 합니다.");
 
-        var items = await db.Transactions
-            .Where(t => t.Date >= from && t.Date <= to && t.Type == TransactionType.Expense)
+        var items = await (await RankedExpensesAsync(from, to, cancellationToken))
             .OrderByDescending(t => t.Amount)
             .ThenByDescending(t => t.Date)
             .ThenByDescending(t => t.Id)
@@ -357,6 +360,26 @@ public class StatisticsService(FinoraDbContext db)
     private static decimal Ratio(decimal amount, decimal total) =>
         total == 0 ? 0m : Math.Round(amount / total * 100, 1, MidpointRounding.AwayFromZero);
 
+    // 기간의 지출 거래 (아직 조회하지 않는 IQueryable. GetSummaryAsync 설명 참고)
+    private IQueryable<Transaction> PeriodExpenses(DateOnly from, DateOnly to) =>
+        db.Transactions.Where(t => t.Date >= from && t.Date <= to && t.Type == TransactionType.Expense);
+
+    // 순위를 매길 지출: 사용자가 통계에서 뺀 카테고리(와 그 하위 분류)의 거래는 뺀다 (결정 D43).
+    // 순위·비율을 계산하기 "전에" 거르므로 다음 순위가 저절로 올라오고, 비율도 남은 금액 기준이 된다
+    private async Task<IQueryable<Transaction>> RankedExpensesAsync(DateOnly from, DateOnly to, CancellationToken cancellationToken)
+    {
+        // 최대 3단계(결정 D23)라 자신·부모·조부모 중 하나라도 빠졌는지 보면 된다. Parent!.Parent!는 LEFT JOIN 두 번이 된다
+        var excludedIds = await db.Categories
+            .Where(c => c.ExcludedFromStatistics || c.Parent!.ExcludedFromStatistics || c.Parent!.Parent!.ExcludedFromStatistics)
+            .Select(c => c.Id)
+            .ToListAsync(cancellationToken);
+        var expenses = PeriodExpenses(from, to);
+        // Contains → SQL의 "Id가 이 목록 안에 있는가". 미분류(null)는 뺄 수 없으므로 항상 남긴다
+        return excludedIds.Count == 0
+            ? expenses
+            : expenses.Where(t => t.CategoryId == null || !excludedIds.Contains(t.CategoryId.Value));
+    }
+
     // 기간의 지출을 "대분류 × 연월"로 묶은 합계. 하위 분류의 지출은 자기 대분류에 합친다 (결정 D23).
     // 돌려주는 값: (대분류 Id → 이름, (대분류 Id, 연, 월) → 지출). 미분류(카테고리 없음)는 Id 0.
     // 튜플 (A, B)를 반환 타입으로 쓰면 값 두 개를 클래스 없이 함께 돌려줄 수 있다. 받는 쪽은 var (a, b) = ... 로 푼다
@@ -367,8 +390,7 @@ public class StatisticsService(FinoraDbContext db)
             .Select(c => new { c.Id, c.ParentId, c.Name })
             .ToDictionaryAsync(c => c.Id, cancellationToken);
 
-        var sums = await db.Transactions
-            .Where(t => t.Date >= from && t.Date <= to && t.Type == TransactionType.Expense)
+        var sums = await (await RankedExpensesAsync(from, to, cancellationToken))
             .GroupBy(t => new { t.Date.Year, t.Date.Month, t.CategoryId })
             .Select(g => new { g.Key.Year, g.Key.Month, g.Key.CategoryId, Amount = g.Sum(t => t.Amount) })
             .ToListAsync(cancellationToken);

@@ -1,5 +1,6 @@
 import { Flame } from 'lucide-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import CategoryFilterDialog from '@/components/statistics/CategoryFilterDialog'
 import WidgetCard from '@/components/statistics/WidgetCard'
 import type { WidgetProps } from '@/components/statistics/widgets'
 import TransactionRow from '@/components/transaction/TransactionRow'
@@ -20,6 +21,7 @@ function TopExpensesWidget({ period }: WidgetProps) {
     <WidgetCard
       icon={Flame}
       tone="orange"
+      action={<CategoryFilterDialog />}
       title={`큰 지출 TOP ${TOP_EXPENSE_COUNT}`}
       description={formatPeriod(period)}
       isStale={topQuery.isPlaceholderData}

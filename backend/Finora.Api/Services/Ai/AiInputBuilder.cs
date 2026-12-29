@@ -74,8 +74,8 @@ public class AiInputBuilder(
             .ToDictionaryAsync(x => (x.Year, x.Month), x => x.Count, cancellationToken);
 
         // 4) 대분류별 지출 (대상 달, 직전 달)
-        var targetCategories = Value(await statistics.GetCategoryExpensesAsync(targetStart, targetTo, null, cancellationToken));
-        var previousCategories = Value(await statistics.GetCategoryExpensesAsync(previousStart, previousEnd, null, cancellationToken));
+        var targetCategories = Value(await statistics.GetCategoryExpensesAsync(targetStart, targetTo, null, cancellationToken, includeExcluded: true));
+        var previousCategories = Value(await statistics.GetCategoryExpensesAsync(previousStart, previousEnd, null, cancellationToken, includeExcluded: true));
 
         // 5) 요일별 평균 (대상 달, 오늘까지)
         var weekdays = Value(await statistics.GetWeekdayAveragesAsync(targetStart, targetTo, cancellationToken));

@@ -26,4 +26,7 @@ export interface UpcomingFixedExpenses {
 }
 
 // 등록·수정할 때 보내는 값. 이름(categoryName 등)과 다음 결제 날짜는 Backend가 정한다 (Omit 설명은 types/transaction.ts)
-export type FixedExpenseInput = Omit<FixedExpense, 'id' | 'categoryName' | 'accountName' | 'nextDate'>
+// & { ... }: 두 타입을 합친다 (교차 타입). C#이라면 속성을 하나 더 가진 record를 새로 만드는 것과 비슷하다
+export type FixedExpenseInput = Omit<FixedExpense, 'id' | 'categoryName' | 'accountName' | 'nextDate'> & {
+  startMonth?: string // 시작하는 달의 1일 'YYYY-MM-01'. 등록할 때만 보낸다 (결정 D42)
+}

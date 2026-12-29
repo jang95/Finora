@@ -26,9 +26,10 @@ public record CategoryExpenseResponse(int CategoryId, string CategoryName, decim
 public record MonthlyTotalResponse(int Year, int Month, decimal Income, decimal Expense, decimal? SavingRate, decimal TotalAssets);
 
 // GET /api/statistics/categories/top — 기간 지출을 대분류 상위 N개 + "기타"(나머지 합계)로 나눈 비중 (위젯 ⑥ 도넛).
-// Total: 기간 지출 전체. Items의 Ratio는 Total 중 비율(%)이고 합이 반올림 때문에 정확히 100이 아닐 수 있다.
+// Total: 뺀 카테고리를 제외한 합계 (비율의 분모). ExcludedTotal: 사용자가 통계에서 뺀 카테고리의 지출 합계 (결정 D43)
+// Items의 Ratio는 Total 중 비율(%)이고 합이 반올림 때문에 정확히 100이 아닐 수 있다.
 // CategoryId가 null이면 "기타" 묶음 (상위 N개에 못 든 대분류들 + 미분류)
-public record CategorySharesResponse(decimal Total, List<CategoryShareResponse> Items);
+public record CategorySharesResponse(decimal Total, decimal ExcludedTotal, List<CategoryShareResponse> Items);
 
 public record CategoryShareResponse(int? CategoryId, string Name, decimal Amount, decimal Ratio);
 

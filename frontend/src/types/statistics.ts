@@ -12,14 +12,15 @@ export interface MonthlyTotal {
   totalAssets: number
 }
 
-// 기간 지출의 대분류 상위 N개 + "기타" 비중 (GET /api/statistics/categories/top). categoryId가 null이면 "기타" 묶음
+// 기간 지출의 대분류 상위 N개 + "기타" 비중 (GET /api/statistics/categories/top). categoryId가 없으면 "기타" 묶음 (Backend는 null인 속성을 JSON에서 뺀다 → undefined)
 export interface CategoryShares {
-  total: number
+  total: number // 뺀 카테고리를 제외한 합계
+  excludedTotal: number // 통계에서 뺀 카테고리의 지출 합계 (결정 D43)
   items: CategoryShare[]
 }
 
 export interface CategoryShare {
-  categoryId: number | null
+  categoryId?: number
   name: string
   amount: number
   ratio: number // %
@@ -33,7 +34,7 @@ export interface CategoryMonthly {
 }
 
 export interface CategorySeries {
-  categoryId: number | null
+  categoryId?: number
   name: string
 }
 
