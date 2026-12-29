@@ -1,4 +1,4 @@
-# 운영용 컨테이너 정의 (Phase 7, 결정 D20 — 집 노트북에서 실행)
+# 운영용 컨테이너 정의 (Phase 7, 결정 D20 — 집 미니 PC에서 실행)
 # 개발용 compose.yaml(DB만)과 별개다. 이름(name)과 volume이 달라서 같은 PC에서 함께 써도 섞이지 않는다.
 #
 # 처음 배포 / 새 버전 배포 (저장소 루트에서):
@@ -17,7 +17,7 @@ name: finora-prod
 
 # x-...: compose가 무시하는 이름. 여러 서비스가 같이 쓰는 설정을 한 번만 적는다 (&이름으로 정의, *이름으로 사용)
 x-logging: &logging
-  # 로그 파일 크기 제한. 오래된 노트북 디스크가 로그로 가득 차지 않게 10MB × 3개까지만 남긴다.
+  # 로그 파일 크기 제한. 서버 디스크가 로그로 가득 차지 않게 10MB × 3개까지만 남긴다.
   driver: json-file
   options:
     max-size: "10m"
@@ -38,6 +38,9 @@ x-api-environment: &api-environment
   Ai__Provider: ${AI_PROVIDER:-Ollama}
   Ai__OllamaBaseUrl: ${AI_OLLAMA_BASE_URL:-http://ollama:11434}
   Ai__OllamaModel: ${AI_OLLAMA_MODEL:-gemma4:12b}
+  # 분석 한 번의 제한 시간(분). 앱 기본값은 15분이지만 미니 PC(N100, CPU만)는 한 번에 10~12분이 예상되고,
+  # 숫자가 틀리면 같은 제한 시간 안에서 한 번 더 만들기 때문에 30분으로 늘린다
+  Ai__GenerateTimeoutMinutes: ${AI_GENERATE_TIMEOUT_MINUTES:-30}
   # Claude API 키 (결정 D38). Provider가 Anthropic일 때만 쓴다. 없으면 빈 값
   Ai__AnthropicApiKey: ${AI_ANTHROPIC_API_KEY:-}
 
@@ -49,7 +52,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
-    # ports가 없다: DB는 노트북 밖(인터넷·집 네트워크)에서 접속할 수 없고, 같은 compose의 api만 접속한다.
+    # ports가 없다: DB는 서버 밖(인터넷·집 네트워크)에서 접속할 수 없고, 같은 compose의 api만 접속한다.
     volumes:
       - db-data:/var/lib/postgresql
     healthcheck:
@@ -75,11 +78,11 @@ services:
     restart: unless-stopped
     environment:
       <<: *api-environment
-      # 프록시(Tailscale)는 노트북에서 127.0.0.1:8080으로 요청을 전달한다.
+      # 프록시(Tailscale)는 서버에서 127.0.0.1:8080으로 요청을 전달한다.
       # Docker가 그 요청을 컨테이너로 넘길 때 접속 IP가 Docker 내부망 주소(172.x.x.x)로 바뀌므로, 그 범위를 믿을 수 있는 프록시로 추가한다. (7-2)
       ForwardedHeaders__KnownNetworks__0: 172.16.0.0/12
     ports:
-      # 127.0.0.1: 노트북 자신(Tailscale)만 접속할 수 있다. 집 공유기의 다른 기기에서는 접속되지 않는다.
+      # 127.0.0.1: 서버 자신(Tailscale)만 접속할 수 있다. 집 공유기의 다른 기기에서는 접속되지 않는다.
       - "127.0.0.1:8080:8080"
     volumes:
       # 로그인 Cookie 암호화 키. 컨테이너를 새로 만들어도 키가 남아서 배포 때 로그아웃되지 않는다.
@@ -98,7 +101,7 @@ services:
     image: ollama/ollama:0.40.25
     restart: unless-stopped
     profiles: ["ai"]
-    # ports가 없다: 같은 compose의 api만 http://ollama:11434 로 부른다. 노트북 밖에서는 접속할 수 없다
+    # ports가 없다: 같은 compose의 api만 http://ollama:11434 로 부른다. 서버 밖에서는 접속할 수 없다
     #   (Ollama API에는 로그인이 없어서 열어 두면 누구나 모델을 돌릴 수 있다)
     volumes:
       # 받은 모델 파일(수 GB). 컨테이너를 새로 만들어도 다시 받지 않게 volume에 둔다

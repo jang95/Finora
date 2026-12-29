@@ -1,6 +1,16 @@
-# 노트북 준비 안내 (Phase 7-5, 결정 D20 · D21)
+# 서버 준비 안내 (Phase 7-5, 결정 D20 · D21 · D44)
 
-집 노트북을 Finora 운영 서버로 만드는 순서. 노트북을 새로 설치할 때마다 처음부터 따라 한다.
+집 컴퓨터를 Finora 운영 서버로 만드는 순서. 새로 설치할 때마다 처음부터 따라 한다.
+2026-12-29부터 운영 서버는 **미니 PC**(Intel N100, 16GB)다. 아래 글은 처음 노트북에 설치하며 써서 "노트북"이라고 적혀 있지만, 미니 PC도 같은 순서다.
+
+미니 PC에서 다른 점:
+- 2장: 덮개가 없으므로 1)의 `systemctl mask ...` 한 줄만 실행한다. 와이파이 설정(3)은 유선(LAN)으로 연결하면 필요 없다.
+- 5장: Ubuntu 24.04 기반은 SSH가 접속이 올 때만 켜져서 `systemctl is-active ssh`가 `inactive`일 수 있다. `sudo systemctl enable --now ssh`로 항상 켜 둔다.
+- 5장: Tailscale 관리 화면(Machines)에서 서버의 **Disable key expiry**를 누른다. 안 하면 일정 기간 뒤 연결이 끊긴다.
+- 로컬 AI: `docs/operations.md` "로컬 AI(Ollama)"대로 `--profile ai`로 띄우고 모델을 받는다.
+
+다른 서버로 옮길 때는 `.env`, `~/.config/rclone/rclone.conf`, 로그인 키 volume(`finora-prod_dataprotection-keys`)과 최신 백업을 옮긴다. 데이터를 비교한 뒤 Funnel과 Tailscale 이름을 넘기고, **백업 타이머는 한 서버에서만** 켠다.
+
 설치가 끝난 뒤 쓰는 명령어(배포·백업·복원)는 `docs/operations.md`.
 
 - 운영체제: **Linux Mint 22.3 Xfce** (Ubuntu 24.04 LTS 기반, 결정 D21)

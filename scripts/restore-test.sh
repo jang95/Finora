@@ -24,8 +24,10 @@ echo "[restore-test] 임시 DB 시작"
 docker run -d --name "$container" -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=finora postgres:18 > /dev/null
 
 # 접속을 받을 준비가 될 때까지 최대 30초 기다린다
+# -h 127.0.0.1: 처음 만들 때 PostgreSQL은 초기화용으로 잠깐 켜졌다가 재시작한다. 초기화 중에는 소켓으로만 접속되므로
+#   TCP(127.0.0.1)로 확인해야 재시작이 끝난 진짜 서버를 기다린다 (빠른 미니 PC에서 재시작 순간에 걸려 실패한 적이 있다)
 for _ in $(seq 1 30); do
-  if docker exec "$container" pg_isready -U postgres -d finora > /dev/null 2>&1; then break; fi
+  if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres -d finora > /dev/null 2>&1; then break; fi
   sleep 1
 done
 

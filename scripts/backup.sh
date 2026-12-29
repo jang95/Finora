@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# DB 백업 (Phase 7-4, 결정 D20). 노트북에서 하루 한 번 자동으로 실행한다 (scripts/systemd/, docs/laptop-setup.md 7장).
+# DB 백업 (Phase 7-4, 결정 D20). 서버에서 하루 한 번 자동으로 실행한다 (scripts/systemd/, docs/laptop-setup.md 7장).
 #   scripts/backup.sh
 #
 # 1) 운영 DB(compose.prod.yaml의 db)를 pg_dump로 파일 하나에 저장한다
-# 2) 노트북에는 최근 14일치만 남긴다
-# 3) RCLONE_REMOTE가 설정돼 있으면 노트북 밖(클라우드)으로 복사하고, 30일 지난 파일은 지운다
+# 2) 서버에는 최근 14일치만 남긴다
+# 3) RCLONE_REMOTE가 설정돼 있으면 서버 밖(클라우드)으로 복사하고, 30일 지난 파일은 지운다
 #    → rclone의 crypt(암호화) remote를 쓴다. 클라우드 업체도 파일 내용을 볼 수 없다. (금융 데이터)
 #
 # 설정 (.env 또는 환경 변수):
-#   BACKUP_DIR     노트북 안 백업 폴더 (기본: ~/finora-backups)
+#   BACKUP_DIR     서버 안 백업 폴더 (기본: ~/finora-backups)
 #   RCLONE_REMOTE  rclone 복사 위치. 예) finora-crypt:  (비워 두면 클라우드 복사를 건너뛴다)
 
 # set -euo pipefail: 명령 하나라도 실패하면 바로 멈춘다 (-e), 없는 변수를 쓰면 오류 (-u),
@@ -52,7 +52,7 @@ fi
 mv "$file.partial" "$file"
 echo "[backup] 저장 완료 ($(du -h "$file" | cut -f1))"
 
-# 노트북 안 오래된 백업 정리: 14일보다 오래된 .dump 파일 삭제
+# 서버 안 오래된 백업 정리: 14일보다 오래된 .dump 파일 삭제
 find "$BACKUP_DIR" -name 'finora-*.dump' -mtime +"$LOCAL_KEEP_DAYS" -delete
 
 if [ -n "$RCLONE_REMOTE" ]; then
@@ -62,7 +62,7 @@ if [ -n "$RCLONE_REMOTE" ]; then
   rclone delete "$RCLONE_REMOTE" --min-age "${REMOTE_KEEP_DAYS}d" --include 'finora-*.dump'
   echo "[backup] 클라우드 복사 완료 → $RCLONE_REMOTE"
 else
-  echo "[backup] RCLONE_REMOTE가 없어 클라우드 복사를 건너뜁니다 (노트북 밖 백업 없음!)" >&2
+  echo "[backup] RCLONE_REMOTE가 없어 클라우드 복사를 건너뜁니다 (서버 밖 백업 없음!)" >&2
 fi
 
 echo "[backup] $(date '+%F %T') 끝"

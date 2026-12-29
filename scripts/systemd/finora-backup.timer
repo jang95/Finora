@@ -6,7 +6,7 @@ Description=Daily Finora DB backup
 
 [Timer]
 OnCalendar=*-*-* 03:30:00
-# Persistent=true: 그 시각에 노트북이 꺼져 있었으면, 다음에 켜졌을 때 놓친 백업을 바로 실행한다
+# Persistent=true: 그 시각에 서버가 꺼져 있었으면, 다음에 켜졌을 때 놓친 백업을 바로 실행한다
 Persistent=true
 
 [Install]
