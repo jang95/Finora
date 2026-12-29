@@ -55,18 +55,28 @@ public class FixedExpenseService(FinoraDbContext db, CurrentUser currentUser, Ti
             return ServiceResult<FixedExpenseResponse>.Invalid(error.Field, error.Message);
 
         var now = DateTime.UtcNow;
+        var today = KoreaTime.Today(time);
         var paymentDay = request.PaymentDay!.Value;
+        // DateOnly?에 함수를 쓸 때: 값이 있으면 그 달 1일로, 없으면 null 그대로
+        DateOnly? startMonth = request.StartMonth is { } start ? FixedExpenseSchedule.FirstDay(start) : null;
         var fixedExpense = new FixedExpense
         {
             // 소유자는 요청 값이 아니라 인증 정보에서 정한다. (CLAUDE.md 규칙)
             UserId = currentUser.Id ?? throw new InvalidOperationException("로그인한 사용자가 없습니다."),
             PaymentDay = paymentDay,
-            NextDate = FixedExpenseSchedule.Next(KoreaTime.Today(time), paymentDay, request.MoveToBusinessDay, lastRecorded: null),
+            StartMonth = startMonth,
+            // 시작하는 달을 골랐으면 이미 지났더라도 그 달 결제일부터 (결정 D42)
+            NextDate = startMonth is { } first
+                ? FixedExpenseSchedule.DateIn(first.Year, first.Month, paymentDay)
+                : FixedExpenseSchedule.Next(today, paymentDay, request.MoveToBusinessDay, lastRecorded: null),
             IsActive = request.IsActive ?? true,
             CreatedAt = now,
         };
         Apply(fixedExpense, request, now);
         db.FixedExpenses.Add(fixedExpense);
+        // 이번 달부터를 골랐는데 결제일이 지났으면 자동 기록을 기다리지 않고 바로 적는다 (등록과 한 트랜잭션).
+        // 오늘 결제는 작업자가 적는다: 그 전에 오타를 고칠 수 있게 (UpdateAsync 설명 참고)
+        if (fixedExpense.IsActive) FixedExpenseRecorder.AddDueTransactions(db, fixedExpense, until: today.AddDays(-1));
         await db.SaveChangesAsync(cancellationToken);
         return ServiceResult<FixedExpenseResponse>.Ok(await GetResponseAsync(fixedExpense.Id, cancellationToken));
     }
@@ -90,7 +100,7 @@ public class FixedExpenseService(FinoraDbContext db, CurrentUser currentUser, Ti
         // 다음 결제일은 날짜에 관한 설정(결제일·휴일 처리)을 바꿨거나 일시정지를 풀 때만 오늘부터 다시 센다
         var isResuming = isActive && !fixedExpense.IsActive;
         if (paymentDay != fixedExpense.PaymentDay || request.MoveToBusinessDay != fixedExpense.MoveToBusinessDay || isResuming)
-            fixedExpense.NextDate = FixedExpenseSchedule.Next(today, paymentDay, request.MoveToBusinessDay, fixedExpense.LastRecordedDate);
+            fixedExpense.NextDate = FixedExpenseSchedule.Next(today, paymentDay, request.MoveToBusinessDay, fixedExpense.LastRecordedDate, fixedExpense.StartMonth);
         fixedExpense.PaymentDay = paymentDay;
         fixedExpense.IsActive = isActive;
         Apply(fixedExpense, request, DateTime.UtcNow);
@@ -159,6 +169,14 @@ public class FixedExpenseService(FinoraDbContext db, CurrentUser currentUser, Ti
         if (amount <= 0) return (nameof(request.Amount), "금액은 0보다 커야 합니다.");
         if (amount > TransactionService.MaxAmount) return (nameof(request.Amount), "금액이 너무 큽니다.");
         if (amount != decimal.Round(amount, 2)) return (nameof(request.Amount), "금액은 소수 둘째 자리까지 입력할 수 있습니다.");
+
+        // 시작하는 달은 등록할 때만 정한다. 오래전 달을 받으면 지난 거래가 한꺼번에 생기므로 이번 달부터만 받는다
+        if (current is null && request.StartMonth is { } startMonth)
+        {
+            var thisMonth = FixedExpenseSchedule.FirstDay(KoreaTime.Today(time));
+            if (startMonth < thisMonth || startMonth >= thisMonth.AddMonths(12))
+                return (nameof(request.StartMonth), "시작하는 달은 이번 달부터 1년 안에서 선택하세요.");
+        }
 
         // 요청의 카테고리가 "내 지출 카테고리"인지. 남의 카테고리는 Global Query Filter 때문에 찾지 못한다
         var categoryType = await db.Categories

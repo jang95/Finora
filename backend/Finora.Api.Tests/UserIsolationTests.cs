@@ -59,6 +59,9 @@ public class UserIsolationTests(PostgresApiFactory factory) : IClassFixture<Post
         var categoriesB = await clientB.GetFromJsonAsync<List<CategoryDto>>("/api/categories");
 
         Assert.Contains(categoriesA!, c => c.Name == "A만의 카테고리");
+        // 남의 카테고리는 통계에서 빼는 설정도 바꿀 수 없다 (결정 D43)
+        var foodA = categoriesA!.Single(c => c.Name == "식비").Id;
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PutAsJsonAsync($"/api/categories/{foodA}/statistics", new { excluded = true })).StatusCode);
         Assert.DoesNotContain(categoriesB!, c => c.Name == "A만의 카테고리");
     }
 

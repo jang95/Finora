@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Cell, Label, Pie, PieChart } from 'recharts'
 import MoneyText from '@/components/common/MoneyText'
 import MoneyTooltip from '@/components/statistics/MoneyTooltip'
+import CategoryFilterDialog from '@/components/statistics/CategoryFilterDialog'
 import WidgetCard from '@/components/statistics/WidgetCard'
 import { buildSeriesConfig, seriesColor, seriesKey } from '@/components/statistics/categorySeries'
 import type { WidgetProps } from '@/components/statistics/widgets'
@@ -26,6 +27,7 @@ function CategoryDonutWidget({ period }: WidgetProps) {
     <WidgetCard
       icon={ChartPie}
       tone="pink"
+      action={<CategoryFilterDialog />}
       title="카테고리 비중"
       description={`${formatPeriod(period)} 지출, 상위 5개 + 기타`}
       isStale={sharesQuery.isPlaceholderData}
@@ -54,7 +56,7 @@ function DonutChart({ shares }: { shares: CategoryShares }) {
           <Pie data={chartData} dataKey="amount" nameKey="key" innerRadius={55} outerRadius={85} paddingAngle={2} strokeWidth={0}>
             {/* Cell: 조각 하나의 색. Pie 안에 데이터 개수만큼 둔다 */}
             {chartData.map((item, i) => (
-              <Cell key={item.key} fill={seriesColor(i, item.categoryId === null)} />
+              <Cell key={item.key} fill={seriesColor(i, item.categoryId === undefined)} />
             ))}
             {/* 가운데 글자. viewBox에서 중심(cx, cy)을 받아 그 자리에 SVG <text>를 그린다 */}
             <Label
@@ -67,7 +69,7 @@ function DonutChart({ shares }: { shares: CategoryShares }) {
                       {formatMoneyCompact(shares.total)}
                     </tspan>
                     <tspan x={viewBox.cx} y={viewBox.cy + 14} className="fill-muted-foreground text-xs">
-                      지출 합계
+                      {shares.excludedTotal > 0 ? '제외 후 합계' : '지출 합계'}
                     </tspan>
                   </text>
                 )
@@ -81,7 +83,7 @@ function DonutChart({ shares }: { shares: CategoryShares }) {
       <ul className="flex min-w-0 flex-col text-sm">
         {chartData.map((item, i) => (
           <li key={item.key} className="flex min-w-0 items-center gap-2 border-b py-2 last:border-0">
-            <span className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: seriesColor(i, item.categoryId === null) }} />
+            <span className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: seriesColor(i, item.categoryId === undefined) }} />
             <span className="min-w-0 break-words">{item.name}</span>
             <span className="ml-auto whitespace-nowrap tabular-nums">
               <span className="text-muted-foreground">{formatRatio(item.ratio, item.amount > 0)}</span>
@@ -91,6 +93,12 @@ function DonutChart({ shares }: { shares: CategoryShares }) {
         ))}
       </ul>
       </div>
+      {/* 실제 지출과 합계가 다른 이유를 알려준다 (결정 D43) */}
+      {shares.excludedTotal > 0 && (
+        <p className="mt-3 text-sm text-muted-foreground">
+          제외한 지출 <MoneyText amount={shares.excludedTotal} />
+        </p>
+      )}
     </div>
   )
 }

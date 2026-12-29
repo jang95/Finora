@@ -32,6 +32,10 @@ public class Category
     // 목록에 보여 줄 순서 (작은 값이 먼저)
     public int SortOrder { get; set; }
 
+    // true면 카테고리 순위 통계(비중·카테고리별 지출·월별 추이·큰 지출)에서 뺀다 (결정 D43). 하위 분류도 함께 빠진다.
+    // 총지출·잔액처럼 "실제로 쓴 돈"을 보여주는 숫자에는 영향이 없다
+    public bool ExcludedFromStatistics { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }

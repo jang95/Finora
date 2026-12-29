@@ -17,11 +17,13 @@ public static class FixedExpenseSchedule
 
     // 다음 결제일: 기록일이 오늘이거나 그 뒤인 첫 결제일. 단 이미 적은 달(lastRecorded)은 건너뛴다.
     // 등록할 때 이번 달 결제가 지났으면 다음 달이 된다 → 이미 직접 적은 거래와 겹치지 않는다
-    public static DateOnly Next(DateOnly today, int paymentDay, bool moveToBusinessDay, DateOnly? lastRecorded)
+    // startMonth: 시작하는 달. 있으면 그 전 달은 보지 않는다 (결정 D42)
+    public static DateOnly Next(DateOnly today, int paymentDay, bool moveToBusinessDay, DateOnly? lastRecorded, DateOnly? startMonth = null)
     {
         // 지난달부터 본다: 지난달 말일 결제가 휴일이라 이번 달로 밀려 있을 수 있다. 달만 비교하려고 모두 그달 1일로 바꾼다
         var month = FirstDay(today).AddMonths(-1);
         if (lastRecorded is { } last && FirstDay(last) >= month) month = FirstDay(last).AddMonths(1);
+        if (startMonth is { } start && FirstDay(start) > month) month = FirstDay(start);
 
         while (true)
         {
@@ -38,5 +40,5 @@ public static class FixedExpenseSchedule
         return DateIn(month.Year, month.Month, paymentDay);
     }
 
-    private static DateOnly FirstDay(DateOnly date) => new(date.Year, date.Month, 1);
+    public static DateOnly FirstDay(DateOnly date) => new(date.Year, date.Month, 1);
 }

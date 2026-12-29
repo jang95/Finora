@@ -48,6 +48,54 @@ public class FixedExpenseApiTests : IClassFixture<PostgresApiFactory>
         Assert.Equal("2027-01-05", (await CreateAsync(client, Body(category, paymentDay: 5))).NextDate);
     }
 
+    // 시작하는 달 (결정 D42). 오늘은 2026-12-10
+    [Fact]
+    public async Task StartMonth_ThisMonth_RecordsPassedPaymentImmediately()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var categoryId = await CategoryIdAsync(client, "문화·여가");
+        object StartBody(int paymentDay, string startMonth) =>
+            new { name = "넷플릭스", amount = 17000, paymentDay, categoryId, startMonth };
+
+        // 5일은 지났다 → 12월 5일 거래가 바로 생기고 다음은 1월
+        var passed = await CreateAsync(client, StartBody(5, "2026-12-01"));
+        Assert.Equal("2027-01-05", passed.NextDate);
+        // 25일은 남았다 → 거래 없이 12월 25일부터. 오늘(10일)은 작업자가 적는다
+        Assert.Equal("2026-12-25", (await CreateAsync(client, StartBody(25, "2026-12-01"))).NextDate);
+        Assert.Equal("2026-12-10", (await CreateAsync(client, StartBody(10, "2026-12-01"))).NextDate);
+
+        await using var db = _server.CreateDb();
+        var transaction = Assert.Single(await db.Transactions.IgnoreQueryFilters().Where(t => t.CategoryId == categoryId).ToListAsync());
+        Assert.Equal((new DateOnly(2026, 12, 5), 17000m, (int?)passed.Id), (transaction.Date, transaction.Amount, transaction.FixedExpenseId));
+    }
+
+    [Fact]
+    public async Task StartMonth_Later_IsKeptWhenPaymentDayChanges()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var categoryId = await CategoryIdAsync(client, "문화·여가");
+        var body = new { name = "무료 체험 뒤 결제", amount = 17000, paymentDay = 25, categoryId, startMonth = "2027-03-01" };
+
+        var created = await CreateAsync(client, body);
+        Assert.Equal("2027-03-25", created.NextDate);
+        // 결제일을 바꾸거나 멈췄다 다시 시작해도 3월 전에는 적지 않는다
+        Assert.Equal("2027-03-20", (await UpdateAsync(client, created.Id, Body(categoryId, paymentDay: 20))).NextDate);
+        await UpdateAsync(client, created.Id, Body(categoryId, paymentDay: 20, isActive: false));
+        Assert.Equal("2027-03-20", (await UpdateAsync(client, created.Id, Body(categoryId, paymentDay: 20, isActive: true))).NextDate);
+    }
+
+    [Theory]
+    [InlineData("2026-11-01")]
+    [InlineData("2027-12-01")]
+    public async Task StartMonth_OutOfRange_Returns400(string startMonth)
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var categoryId = await CategoryIdAsync(client, "문화·여가");
+        var response = await client.PostAsJsonAsync("/api/fixed-expenses",
+            new { name = "넷플릭스", amount = 17000, paymentDay = 25, categoryId, startMonth });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
     [Fact]
     public async Task GetAll_SortsByNextDateAndExcludesPausedFromTotal()
     {

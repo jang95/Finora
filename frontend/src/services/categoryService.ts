@@ -21,6 +21,11 @@ export async function renameCategory(id: number, name: string): Promise<Category
   return apiRequest<Category>(`/api/categories/${id}`, { method: 'PUT', body: { name } })
 }
 
+// 카테고리 순위 통계에서 빼기(true) / 다시 넣기(false) (결정 D43)
+export async function setCategoryExcluded(id: number, excluded: boolean): Promise<Category> {
+  return apiRequest<Category>(`/api/categories/${id}/statistics`, { method: 'PUT', body: { excluded } })
+}
+
 // 삭제. 거래에서 쓰고 있거나 하위 분류가 있는 카테고리는 Backend가 거절한다(409).
 export async function deleteCategory(id: number): Promise<void> {
   await apiRequest<void>(`/api/categories/${id}`, { method: 'DELETE' })

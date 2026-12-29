@@ -85,4 +85,18 @@ public static class TestServerExtensions
         .UseSetting("MarketData:RefreshEnabled", "false")
         .UseSetting("MarketData:DataGoKrServiceKey", "")
         .UseSetting("MarketData:KoreaEximAuthKey", "");
+
+    // 수입 대분류를 처음부터 있던 컬럼만으로 넣는다. db.Categories.Add는 지금 Entity의 모든 컬럼(예: ExcludedFromStatistics)에
+    // 값을 넣으려 해서, 옛 Migration까지만 적용한 DB에서는 실패한다 (InsertUserWithOriginalColumnsAsync와 같은 이유)
+    public static async Task InsertIncomeCategoriesWithOriginalColumnsAsync(this FinoraDbContext db, string userId, params string[] names)
+    {
+        for (var i = 0; i < names.Length; i++)
+        {
+            // ExecuteSqlAsync의 {값}은 문자열로 이어 붙지 않고 SQL 매개변수로 전달된다
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO "Categories" ("UserId", "Name", "Type", "SortOrder", "CreatedAt", "UpdatedAt")
+                VALUES ({userId}, {names[i]}, 'Income', {i}, now(), now())
+                """);
+        }
+    }
 }

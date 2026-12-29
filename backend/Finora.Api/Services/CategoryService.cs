@@ -23,7 +23,7 @@ public class CategoryService(FinoraDbContext db, CurrentUser currentUser)
             .ThenBy(c => c.SortOrder)
             .ThenBy(c => c.Id)
             // Select로 DTO 모양으로 바꾼다. DB에서도 필요한 컬럼만 조회한다.
-            .Select(c => new CategoryResponse(c.Id, c.Name, c.Type, c.ParentId))
+            .Select(c => new CategoryResponse(c.Id, c.Name, c.Type, c.ParentId, c.ExcludedFromStatistics))
             .ToListAsync(cancellationToken);
 
     public async Task<ServiceResult<CategoryResponse>> CreateAsync(CreateCategoryRequest request, CancellationToken cancellationToken)
@@ -98,6 +98,21 @@ public class CategoryService(FinoraDbContext db, CurrentUser currentUser)
         return ServiceResult<CategoryResponse>.Ok(ToResponse(category));
     }
 
+    // 순위 통계에서 빼거나 다시 넣는다 (결정 D43). 지출 카테고리만: 수입은 순위 통계가 없다
+    public async Task<ServiceResult<CategoryResponse>> SetExcludedFromStatisticsAsync(int id, bool excluded, CancellationToken cancellationToken)
+    {
+        var category = await db.Categories.FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
+        if (category is null)
+            return ServiceResult<CategoryResponse>.NotFound();
+        if (category.Type != CategoryType.Expense)
+            return ServiceResult<CategoryResponse>.Invalid(nameof(excluded), "지출 카테고리만 통계에서 뺄 수 있습니다.");
+
+        category.ExcludedFromStatistics = excluded;
+        category.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        return ServiceResult<CategoryResponse>.Ok(ToResponse(category));
+    }
+
     public async Task<ServiceResult<bool>> DeleteAsync(int id, CancellationToken cancellationToken)
     {
         var category = await db.Categories.FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
@@ -138,7 +153,7 @@ public class CategoryService(FinoraDbContext db, CurrentUser currentUser)
         return chain.GrandParentId is null ? 2 : 3;
     }
 
-    private static CategoryResponse ToResponse(Category c) => new(c.Id, c.Name, c.Type, c.ParentId);
+    private static CategoryResponse ToResponse(Category c) => new(c.Id, c.Name, c.Type, c.ParentId, c.ExcludedFromStatistics);
 
     // 저장하다가 고유 인덱스(UserId, Type, ParentId, Name) 위반이 나면 false.
     // 위의 중복 확인과 저장 사이에 같은 이름이 먼저 저장되는 경우(두 창에서 동시에 추가 등)를 DB가 최종으로 막아 준다.

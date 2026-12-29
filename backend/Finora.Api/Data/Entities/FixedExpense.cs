@@ -32,6 +32,10 @@ public class FixedExpense
     // false면 휴일에도 그날 적는다 (카드로 결제하는 구독)
     public bool MoveToBusinessDay { get; set; }
 
+    // 사용자가 고른 "시작하는 달"의 1일 (결정 D42). 이 달 전에는 적지 않는다.
+    // null이면 고르지 않은 것: 등록한 날 이후 첫 결제일부터 적는다
+    public DateOnly? StartMonth { get; set; }
+
     // 다음에 적을 결제일. 휴일이라 미루기 전 날짜다 (실제로 적는 날은 FixedExpenseSchedule.RecordDate로 계산)
     public DateOnly NextDate { get; set; }
 
