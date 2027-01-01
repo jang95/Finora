@@ -393,7 +393,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         if (AmountError(planned) is { } amountError)
             return ServiceResult<OpeningEstimateResponse>.Invalid(nameof(request.PlannedAmount), amountError);
         // 저장하지 않는 계산이지만 날짜는 똑같이 확인한다. 연도를 잘못 친 날짜로 계산하면 터무니없는 금액이 입력칸에 채워진다
-        if (DateRules.Error(start) is { } startError)
+        if (DateRules.SavingStartError(start) is { } startError)
             return ServiceResult<OpeningEstimateResponse>.Invalid(nameof(request.StartDate), startError);
         if (DateRules.Error(maturity) is { } maturityError)
             return ServiceResult<OpeningEstimateResponse>.Invalid(nameof(request.MaturityDate), maturityError);
@@ -624,7 +624,7 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         // 가입일(시작일)은 오늘까지만. 아직 가입하지 않은 저금은 등록하지 않는다 (기록 날짜도 가입일 이후만 받는다)
         if (start > today && start != previousStart)
             return (nameof(request.StartDate), "가입일은 오늘보다 뒤일 수 없습니다.");
-        if (DateRules.Error(start) is { } startError)
+        if (DateRules.SavingStartError(start) is { } startError)
             return (nameof(request.StartDate), startError);
         // 청약의 만기일은 보내도 저장하지 않으므로(Apply) 확인하지 않는다
         if (kind != SavingKind.Housing && request.MaturityDate is { } maturity && DateRules.Error(maturity) is { } maturityError)

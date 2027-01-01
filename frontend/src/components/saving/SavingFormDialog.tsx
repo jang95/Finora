@@ -298,6 +298,8 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
           <DateInput
             id="startDate"
             required
+            // 1990년대에 가입한 청약통장도 적을 수 있게 1970년부터 받는다 (Backend의 DateRules.SavingStartError와 같은 날짜)
+            earliest="1970-01-01"
             // 가입일은 오늘까지만 고를 수 있다 (Backend도 거절). 예전에 미래 날짜로 저장된 저금은 그 날짜를 그대로 둘 수 있게 오늘로 좁히지 않는다
             max={saving !== undefined && saving.startDate > getToday() ? undefined : getToday()}
             value={startDate}

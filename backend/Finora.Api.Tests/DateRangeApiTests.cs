@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Finora.Api.Tests;
 
-// 저장하는 날짜는 모두 2000-01-01 ~ 2100-12-31만 받는다 (DateRules).
+// 저장하는 날짜는 2000-01-01 ~ 2100-12-31만 받는다. 저금 가입일만 1970-01-01부터다 (DateRules).
 // 조회가 이 범위만 보여주므로, 벗어난 날짜가 저장되면 화면에는 안 보이면서 총자산에는 들어가는 기록이 생긴다.
 // 0026-07-15: 브라우저 날짜 칸의 연도에 "26"만 쳤을 때 실제로 오는 값이다.
 public class DateRangeApiTests(PostgresApiFactory factory) : IClassFixture<PostgresApiFactory>
@@ -40,7 +40,7 @@ public class DateRangeApiTests(PostgresApiFactory factory) : IClassFixture<Postg
 
     [Theory]
     [InlineData("0026-07-15")]
-    [InlineData("1999-12-31")]
+    [InlineData("1969-12-31")]
     public async Task Saving_RejectsStartDateOutOfRange(string startDate)
     {
         var client = await _server.RegisterAndLoginAsync();
@@ -51,12 +51,40 @@ public class DateRangeApiTests(PostgresApiFactory factory) : IClassFixture<Postg
         };
         var id = await CreateAsync(client, "/api/savings", Deposit("2026-02-01"));
 
-        await AssertDateErrorAsync(await client.PostAsJsonAsync("/api/savings", Deposit(startDate)), "StartDate");
-        await AssertDateErrorAsync(await client.PutAsJsonAsync($"/api/savings/{id}", Deposit(startDate)), "StartDate");
+        await AssertDateErrorAsync(await client.PostAsJsonAsync("/api/savings", Deposit(startDate)), "StartDate", firstYear: 1970);
+        await AssertDateErrorAsync(await client.PutAsJsonAsync($"/api/savings/{id}", Deposit(startDate)), "StartDate", firstYear: 1970);
+        // 기존 금액 계산도 같은 가입일 칸의 값을 받는다. 틀린 날짜로 계산한 금액이 입력칸에 채워지지 않게 한다
+        await AssertDateErrorAsync(await client.GetAsync(EstimateUrl(startDate, "2027-02-01")), "StartDate", firstYear: 1970);
 
         // 목록이 계속 열리고, 원래 저금만 원래 가입일로 남아 있다
         var savings = await client.GetFromJsonAsync<JsonElement>("/api/savings");
         Assert.Equal("2026-02-01", Assert.Single(savings.EnumerateArray()).GetProperty("startDate").GetString());
+    }
+
+    // 1990년대에 가입한 청약통장처럼 오래된 저금은 실제 가입일로 적을 수 있다
+    [Theory]
+    [InlineData("1970-01-01")]
+    [InlineData("1995-03-10")]
+    public async Task Saving_AcceptsStartDateBefore2000(string startDate)
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        object Housing(string memo) => new { name = "오래된 청약", kind = "Housing", startDate, openingAmount = 5_000_000, memo };
+        var id = await CreateAsync(client, "/api/savings", Housing("처음 메모"));
+
+        // 메모만 고쳐 저장해도 가입일이 막히지 않는다
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync($"/api/savings/{id}", Housing("고친 메모"))).StatusCode);
+
+        // 목록과 기간 합계의 전체 금액에 그대로 보인다
+        var saving = Assert.Single((await client.GetFromJsonAsync<JsonElement>("/api/savings")).EnumerateArray());
+        Assert.Equal((startDate, "고친 메모"), (saving.GetProperty("startDate").GetString(), saving.GetProperty("memo").GetString()));
+        var summary = await client.GetFromJsonAsync<JsonElement>("/api/savings/summary?from=2026-01-01&to=2026-12-31");
+        Assert.Equal(5_000_000m, summary.GetProperty("totalBalance").GetDecimal());
+
+        // 기존 금액 계산도 같은 가입일을 받는다
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(EstimateUrl(startDate, "2030-01-01"))).StatusCode);
+
+        // 가입일만 그렇다. 가입일 뒤의 날짜여도 입금 기록은 2000년부터다
+        await AssertDateErrorAsync(await client.PostAsJsonAsync($"/api/savings/{id}/entries", new { date = "1999-12-31", type = "Deposit", amount = 1000 }), "Date");
     }
 
     [Theory]
@@ -77,9 +105,8 @@ public class DateRangeApiTests(PostgresApiFactory factory) : IClassFixture<Postg
         // 자유저금의 목표일도 같은 칸이다
         await AssertDateErrorAsync(await client.PostAsJsonAsync("/api/savings",
             new { name = "여행 자금", kind = "Free", startDate = "2026-01-01", maturityDate }), "MaturityDate");
-        // 기존 금액 계산도 같은 칸의 값을 받는다. 틀린 날짜로 계산한 금액이 입력칸에 채워지지 않게 한다
-        await AssertDateErrorAsync(await client.GetAsync(
-            $"/api/savings/opening-estimate?paymentType=Fixed&plannedAmount=300000&startDate=2026-01-10&maturityDate={maturityDate}"), "MaturityDate");
+        // 기존 금액 계산도 같은 만기일 칸의 값을 받는다
+        await AssertDateErrorAsync(await client.GetAsync(EstimateUrl("2026-01-10", maturityDate)), "MaturityDate");
     }
 
     [Theory]
@@ -152,6 +179,9 @@ public class DateRangeApiTests(PostgresApiFactory factory) : IClassFixture<Postg
     private static Task<int> CreateAccountAsync(HttpClient client, string name, string type) =>
         CreateAsync(client, "/api/accounts", new { name, type, openingBalance = 0, openingDate = "2026-01-01" });
 
+    private static string EstimateUrl(string startDate, string maturityDate) =>
+        $"/api/savings/opening-estimate?paymentType=Fixed&plannedAmount=300000&startDate={startDate}&maturityDate={maturityDate}";
+
     // 등록하고(201) 새로 생긴 Id를 돌려준다
     private static async Task<int> CreateAsync(HttpClient client, string url, object body)
     {
@@ -166,11 +196,11 @@ public class DateRangeApiTests(PostgresApiFactory factory) : IClassFixture<Postg
             .GetProperty("days").EnumerateArray().Select(d => d.GetProperty("date").GetString()).ToList();
 
     // 400 + 그 입력칸의 오류 + "받을 수 있는 날짜"를 알려 주는 문구
-    private static async Task AssertDateErrorAsync(HttpResponseMessage response, string field)
+    private static async Task AssertDateErrorAsync(HttpResponseMessage response, string field, int firstYear = 2000)
     {
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(body.GetProperty("errors").TryGetProperty(field, out var messages), $"errors에 {field}가 없습니다: {body}");
-        Assert.Contains("2000년 1월 1일부터 2100년 12월 31일까지", messages[0].GetString());
+        Assert.Contains($"{firstYear}년 1월 1일부터 2100년 12월 31일까지", messages[0].GetString());
     }
 }
