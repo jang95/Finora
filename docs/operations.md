@@ -14,7 +14,7 @@
 
 `--pull`: 바탕 이미지(.NET, Node)를 새로 받는다. 로그인(ASP.NET Core Identity) 코드는 NuGet이 아니라 .NET 이미지 안에 있어서, 이 옵션 없이 빌드하면 서버에 남은 예전 이미지를 다시 써서 **보안 패치가 들어가지 않는다**.
 
-로컬 AI를 쓰는 서버에서는 `up -d`에 `--profile ai`를 붙인다 (아래 "로컬 AI"). 배포 전에는 `scripts/backup.sh`로 백업부터 만든다.
+로컬 AI를 쓰는 서버에서는 `up -d`에 `--profile ai`를 붙인다 (아래 "로컬 AI"). 배포할 때는 `git pull`보다 먼저 `scripts/backup.sh`로 백업부터 만든다. 새 버전에 문제가 있으면 이 백업과 이전 코드로 되돌린다 (아래 "실제 복원").
 
 배포하면 `migrate`가 DB 구조를 먼저 적용하고, 성공해야 `api`가 시작된다. 로그인 Cookie 키는 volume에 있어서 배포해도 로그아웃되지 않는다.
 
@@ -152,24 +152,186 @@ dotnet user-secrets set "Ai:AnthropicApiKey" "<Claude API 키>" --project Finora
   ```
   운영 DB는 건드리지 않고, 임시 DB에 복원해서 표별 행 수를 보여준 뒤 임시 DB를 지운다.
 
-## 실제 복원 (서버 고장 · DB 손상 시)
+## 실제 복원 (배포 실패 · DB 손상 · 서버 고장 시)
 
-운영 DB를 백업 시점으로 **되돌리는** 작업이다. 백업 이후 입력한 거래는 사라진다.
+운영 DB를 백업 시점으로 **되돌리는** 작업이다. 백업 이후 입력한 거래는 화면에서 사라진다.
 
-1. 새 서버(또는 고친 서버)에 `docs/laptop-setup.md` 순서대로 다시 준비하고, 저장소와 `.env`를 준비한다. (`.env` 값은 따로 안전한 곳에 보관해 둔다)
-2. 클라우드에서 최신 백업을 내려받는다: `rclone copy <RCLONE_REMOTE>finora-YYYYMMDD-HHMMSS.dump ~/restore/`
-3. 먼저 `scripts/restore-test.sh`로 그 파일이 정상인지 확인한다.
-4. api를 멈추고 DB만 띄운다:
-   ```bash
-   docker compose -f compose.prod.yaml stop api
-   docker compose -f compose.prod.yaml up -d db
-   ```
-5. 복원한다 (`--clean`: 지금 있는 표를 지우고 백업 내용으로 다시 만든다):
-   ```bash
-   set -a; source .env; set +a
-   docker compose -f compose.prod.yaml exec -T db \
-     pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner < ~/restore/finora-YYYYMMDD-HHMMSS.dump
-   ```
-6. 다시 배포한다: `docker compose -f compose.prod.yaml up -d` → 로그인해서 거래가 보이는지 확인한다.
+**쓰던 DB는 지우지 않고 남겨 둔다.** 백업을 새 DB에 먼저 복원하고, 끝까지 성공했을 때만 쓰던 DB와 이름을 맞바꾼다. 그래서 중간에 실패하면 원래 데이터가 그대로 있고, 다 끝난 뒤에도 아래 "원래 데이터로 돌아가기"로 되돌릴 수 있다.
+
+- 서버의 터미널에 아래 칸을 하나씩 순서대로 붙여넣는다. 연결이 끊기거나 새 터미널을 열었으면 1번부터 다시 한다. 여러 번 해도 괜찮다.
+- 이 문서는 GitHub에서 본다. 4번에서 이전 코드로 바꾸면 서버에 있는 이 파일도 옛 내용이 된다.
+
+### 1. 백업 파일 고르기
+
+파일 이름이 백업한 날짜와 시각이다. 새 버전이 문제였으면 **배포 직전** 파일을 고른다.
+
+```bash
+cd ~/finora && ls -lh ~/finora-backups/
+```
+
+`YYYYMMDD-HHMMSS`를 고른 파일의 숫자로 바꿔서 붙여넣는다.
+
+```bash
+DUMP=~/finora-backups/finora-YYYYMMDD-HHMMSS.dump
+```
+
+서버에 쓸 파일이 없으면 클라우드에서 받는다 (목록 보기: `rclone ls finora-crypt:`).
+
+```bash
+mkdir -p ~/restore && rclone copy finora-crypt:finora-YYYYMMDD-HHMMSS.dump ~/restore/
+DUMP=~/restore/finora-YYYYMMDD-HHMMSS.dump
+```
+
+서버가 고장 나 새로 만들 때는 먼저 `docs/laptop-setup.md` 순서대로 준비한다. (`.env` 값은 따로 안전한 곳에 보관해 둔다)
+
+### 2. api 멈추기
+
+지금부터 4번을 마칠 때까지 Finora에 접속할 수 없다.
+
+```bash
+docker compose -f compose.prod.yaml stop api &&
+docker compose -f compose.prod.yaml up -d --wait db
+```
+
+마지막에 `Healthy`가 나오면 3번으로 간다. `unhealthy`가 나오면 DB가 켜지지 않은 것이다. 아직 아무것도 바뀌지 않았으니 `docker compose -f compose.prod.yaml logs db`로 원인부터 본다.
+
+### 3. 복원하기
+
+```bash
+if [ -n "$(docker compose -f compose.prod.yaml ps -q api)" ]; then
+  echo "멈춤: api가 켜져 있습니다. 2번부터 하세요."
+else
+  NOW=$(date +%Y%m%d_%H%M%S)
+  # 빈 DB를 새로 만들어 거기에 복원한다. 쓰던 DB는 아직 건드리지 않는다
+  docker compose -f compose.prod.yaml exec -T -e NOW="$NOW" db sh -ec '
+    createdb -U "$POSTGRES_USER" -T template0 "${POSTGRES_DB}_new_$NOW"
+    pg_restore -U "$POSTGRES_USER" -d "${POSTGRES_DB}_new_$NOW" --no-owner --exit-on-error
+  ' < "$DUMP" &&
+  # 여기까지 성공했을 때만 이름을 맞바꾼다. 둘 다 바뀌거나 둘 다 안 바뀐다
+  docker compose -f compose.prod.yaml exec -T -e NOW="$NOW" db sh -ec '
+    psql -U "$POSTGRES_USER" -d postgres -qc "
+      ALTER DATABASE \"$POSTGRES_DB\" RENAME TO \"${POSTGRES_DB}_old_$NOW\";
+      ALTER DATABASE \"${POSTGRES_DB}_new_$NOW\" RENAME TO \"$POSTGRES_DB\";"
+    echo "복원 성공. 쓰던 DB는 이 이름으로 남겨 두었습니다: ${POSTGRES_DB}_old_$NOW"
+  ' < /dev/null || echo "복원 실패. 쓰던 DB는 그대로입니다."
+fi
+```
+
+`복원 성공`이 나오면 4번으로 간다. `복원 실패`가 나오면 바로 위의 오류를 본다.
+
+- 파일이 없다고 나오면 파일 이름이 틀린 것이다. 1번부터 다시 한다.
+- `pg_restore: error`가 나오면 파일이 깨진 것이다. 1번에서 다른 파일을 고른다.
+- `being accessed by other users`나 `server closed the connection`이 나오면 백업 같은 다른 작업이 DB를 쓰고 있는 것이다. 1분 뒤 3번을 다시 한다.
+
+복원을 그만두려면 `docker compose -f compose.prod.yaml up -d`를 실행한다. 쓰던 데이터 그대로 다시 켜진다.
+
+### 4. 다시 띄우기
+
+**새 버전이 문제였으면** 이전 코드로 띄운다. 지금 코드로 띄우면 문제가 된 새 버전이 다시 뜬다.
+
+먼저 이 서버가 코드를 받은 기록을 본다.
+
+```bash
+git --no-pager log -g -10 --date=format:%Y%m%d-%H%M%S --format='%gd  %h  %s'
+```
+
+`{ }` 안이 받은 시각이고 백업 파일 이름과 같은 모양이다. 첫 줄은 지금 코드이니 빼고, 백업 파일보다 **먼저** 받은 줄 중 가장 위에 있는 것이 그때 쓰던 버전이다. 예를 들어 백업 파일이 `finora-20270110-090000.dump`이면 아래에서는 `bbbbbbb`다.
+
+```
+HEAD@{20270110-090512}  aaaaaaa  Merge pull request #9 ...
+HEAD@{20270103-201130}  bbbbbbb  Merge pull request #8 ...
+```
+
+`xxxxxxx`를 고른 버전으로 바꿔서 붙여넣는다.
+
+```bash
+VERSION=xxxxxxx
+```
+
+```bash
+git switch --detach "$VERSION" &&
+docker compose -f compose.prod.yaml build --pull &&
+docker compose -f compose.prod.yaml up -d &&
+docker compose -f compose.prod.yaml logs migrate
+```
+
+- 마지막에 `DB가 이미 최신입니다.`가 나오면 정상이다. `Migration 적용: …`이 나오면 백업보다 새 코드를 고른 것이다. 2번부터 다시 하고, 여기서 한 줄 아래 버전을 고른다.
+- 나중에 고친 버전을 배포할 때는 `git switch main`을 먼저 실행하고 평소처럼 배포한다.
+
+**코드는 문제가 없었으면** (DB 손상, 서버 고장) 지금 코드 그대로 띄운다.
+
+```bash
+docker compose -f compose.prod.yaml up -d
+```
+
+켜져 있던 로컬 AI는 2번에서 멈추지 않으므로 여기서는 `--profile ai`를 붙이지 않아도 된다.
+
+### 5. 확인하기
+
+로그인해서 거래와 계좌 잔액이 백업 시점의 값인지 본다. 이상하면 바로 아래 방법으로 돌아간다.
 
 새 서버에 로그인 키 volume(`finora-prod_dataprotection-keys`)을 옮기지 못했으면 가족 모두 한 번 다시 로그인해야 한다. (데이터는 그대로)
+
+### 원래 데이터로 돌아가기
+
+백업을 잘못 골랐거나 되돌리지 않는 편이 나았을 때, 남겨 둔 DB와 최신 코드로 돌아간다.
+
+먼저 `cd ~/finora`로 옮긴 뒤 이름을 확인한다. `_old_` 뒤의 숫자가 복원한 시각이다. 이번에 여러 번 복원했으면 그중 **가장 이른 것**이 원래 데이터다. 이번에 생긴 것이 없으면 아직 아무것도 바뀌지 않은 것이다.
+
+```bash
+docker compose -f compose.prod.yaml exec -T db sh -c 'psql -U "$POSTGRES_USER" -d postgres -Atc "SELECT datname FROM pg_database ORDER BY datname"' < /dev/null
+```
+
+```bash
+OLD=finora_old_YYYYMMDD_HHMMSS
+```
+
+api를 멈추고 이름을 바꾼다. 여기서도 아무 DB도 지우지 않는다. 복원했던 DB에는 `_old_` 이름이 새로 붙는다.
+
+```bash
+docker compose -f compose.prod.yaml stop api &&
+docker compose -f compose.prod.yaml exec -T -e OLD="$OLD" -e NOW="$(date +%Y%m%d_%H%M%S)" db sh -ec '
+  psql -U "$POSTGRES_USER" -d postgres -qc "
+    ALTER DATABASE \"$POSTGRES_DB\" RENAME TO \"${POSTGRES_DB}_old_$NOW\";
+    ALTER DATABASE \"$OLD\" RENAME TO \"$POSTGRES_DB\";"
+  echo "원래 데이터로 바꿨습니다."
+' < /dev/null
+```
+
+`원래 데이터로 바꿨습니다.`가 나오면 최신 코드로 띄운다. 오류가 나오면 아무것도 바뀌지 않은 것이니 `OLD=`의 이름을 확인하고 다시 한다.
+
+```bash
+git switch main &&
+docker compose -f compose.prod.yaml build --pull &&
+docker compose -f compose.prod.yaml up -d
+```
+
+### 남겨 둔 DB 지우기
+
+며칠 써 보고 문제가 없으면 지운다. **지우면 원래 데이터로 돌아갈 수 없다.** 지금 쓰는 DB는 지우지 않는다.
+
+```bash
+docker compose -f compose.prod.yaml exec -T db sh -ec '
+  for name in $(psql -U "$POSTGRES_USER" -d postgres -Atc "SELECT datname FROM pg_database"); do
+    case "$name" in
+      "$POSTGRES_DB"_old_* | "$POSTGRES_DB"_new_*) dropdb -U "$POSTGRES_USER" --echo "$name" ;;
+    esac
+  done
+' < /dev/null
+```
+
+클라우드에서 받은 파일이 있으면 그것도 지운다: `rm -r ~/restore`
+
+### 명령 설명 (급할 때는 건너뛴다)
+
+- **쓰던 DB에 덮어쓰지 않는 이유**: `pg_restore --clean`은 백업 안에 있는 표만 지운다. 배포하면서 새로 생긴 표는 남고, 그 표가 가리키는 계좌와 카테고리도 지워지지 않아서 표마다 시점이 섞인다. 빈 DB에 복원하면 모든 표가 백업 시점이 된다.
+- `up -d --wait db`: db만 켜고, 요청을 받을 준비가 될 때까지 기다린다.
+- `sh -ec '…'`: 작은따옴표 안의 명령을 db 컨테이너 안에서 차례로 실행한다. `-e`: 하나라도 실패하면 거기서 멈춘다.
+- `createdb -T template0`: 아무것도 더하지 않은 기본 틀로 빈 DB를 만든다.
+- `&&`: 앞 명령이 성공했을 때만 다음 명령을 실행한다. 복원 도중에 Ctrl+C를 누르거나 연결이 끊겨도 이름은 바뀌지 않는다.
+- `psql -c "…; …;"`: 한 번에 보낸 두 문장은 트랜잭션 하나로 묶인다. 이름이 하나만 바뀐 채로 멈추지 않는다.
+- `exec -e NOW=…`: 서버에서 만든 값을 컨테이너 안으로 넘긴다.
+- `< "$DUMP"`: 서버에 있는 파일을 컨테이너 안의 `pg_restore`로 보낸다. 파일이 없으면 명령이 아예 실행되지 않는다.
+- `< /dev/null`: 입력을 비운다. 없으면 `exec`가 뒤에 함께 붙여넣은 줄을 입력으로 가져가서 그 줄이 실행되지 않는다.
+- `git log -g`: 커밋 기록이 아니라 이 서버에서 코드가 바뀐 기록을 보여 준다.
+- `git switch --detach`: 브랜치는 그대로 두고 그 시점의 코드만 꺼낸다.
