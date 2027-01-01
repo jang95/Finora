@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import AccountSelect from '@/components/common/AccountSelect'
 import AmountInput from '@/components/common/AmountInput'
+import DateInput from '@/components/common/DateInput'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -157,7 +158,7 @@ function SavingEntryForm({ savingKind, entry, accounts, onSubmit, onDelete, onCa
 
       <div className="flex flex-col gap-2">
         <Label htmlFor="entryDate">날짜</Label>
-        <Input id="entryDate" type="date" required value={date} onChange={(event) => setDate(event.target.value)} />
+        <DateInput id="entryDate" required value={date} onChange={(event) => setDate(event.target.value)} />
       </div>
 
       <div className="flex flex-col gap-2">

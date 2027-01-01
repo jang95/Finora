@@ -388,7 +388,7 @@ ExchangeRates (공용, 날짜별 환율, 외부 API 저장, 결정 D37)
 | 항목 | 규칙 |
 |---|---|
 | 금액 | C# `decimal`, PostgreSQL `numeric(18,2)`. 주식 수량·단가는 `numeric(18,6)`. **float/double 금지** |
-| 날짜 | 거래일은 `date` (한국 기준 날짜). 생성/수정 시각은 `timestamptz` (UTC 저장) |
+| 날짜 | 거래일은 `date` (한국 기준 날짜). 생성/수정 시각은 `timestamptz` (UTC 저장). 입력한 날짜는 2000-01-01~2100-12-31만 저장한다 (Backend `DateRules`, 화면 `DateInput`) |
 | 소유권 | 사용자 소유 테이블에는 모두 `UserId`를 둔다 |
 | 공통 컬럼 | `CreatedAt`, `UpdatedAt` |
 

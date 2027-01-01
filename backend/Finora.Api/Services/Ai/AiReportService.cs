@@ -395,10 +395,10 @@ public class AiReportService(
         return updated > 0;
     }
 
-    // 분석할 수 있는 달인지: 1~12월, 2000~2100년, 이번 달까지 (아직 오지 않은 달은 데이터가 없다)
+    // 분석할 수 있는 달인지: 1~12월, 저장할 수 있는 연도(DateRules), 이번 달까지 (아직 오지 않은 달은 데이터가 없다)
     private AiOutcome<T>? ValidateMonth<T>(int year, int month)
     {
-        if (year < 2000 || year > 2100)
+        if (year < DateRules.MinYear || year > DateRules.MaxYear)
             return AiOutcome<T>.Invalid("year", "분석할 수 없는 연도입니다.");
         if (month < 1 || month > 12)
             return AiOutcome<T>.Invalid("month", "월은 1~12 사이여야 합니다.");

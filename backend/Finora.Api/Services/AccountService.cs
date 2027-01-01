@@ -256,6 +256,8 @@ public class AccountService(FinoraDbContext db, CurrentUser currentUser, TimePro
 
         if (request.OpeningDate!.Value > KoreaTime.Today(time))
             return (nameof(request.OpeningDate), "기준일은 오늘까지 선택할 수 있습니다.");
+        if (DateRules.Error(request.OpeningDate.Value) is { } dateError)
+            return (nameof(request.OpeningDate), dateError);
 
         // 거래를 입력할 때 이름으로 고르므로 내 계좌끼리는 이름이 겹치지 않게 한다 (DB 고유 인덱스도 막는다)
         if (await db.Accounts.AnyAsync(a => a.Name == name && a.Id != exceptId, cancellationToken))

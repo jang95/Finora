@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import DateInput from '@/components/common/DateInput'
 import DecimalInput from '@/components/common/DecimalInput'
 import {
   AlertDialog,
@@ -182,7 +183,7 @@ function StockTradeForm({ trade, holdingQuantity, currency, categories, onSubmit
       </div>
 
       <Field id="tradeDate" label={isDividend ? '받은 날' : '체결일'}>
-        <Input id="tradeDate" type="date" required max={getToday()} value={date} onChange={(event) => setDate(event.target.value)} />
+        <DateInput id="tradeDate" required max={getToday()} value={date} onChange={(event) => setDate(event.target.value)} />
       </Field>
 
       {isForeign && (

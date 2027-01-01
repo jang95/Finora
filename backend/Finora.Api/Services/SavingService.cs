@@ -97,6 +97,8 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             });
         }
 
+        if (await CalculationErrorAsync(saving, cancellationToken) is { } calculationError)
+            return ServiceResult<SavingResponse>.Invalid(nameof(request.InterestRate), calculationError);
         await db.SaveChangesAsync(cancellationToken);
         return ServiceResult<SavingResponse>.Ok(await GetResponseAsync(saving.Id, cancellationToken));
     }
@@ -142,6 +144,8 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             db.SavingEntries.Remove(opening);
         }
 
+        if (await CalculationErrorAsync(saving, cancellationToken) is { } calculationError)
+            return ServiceResult<SavingResponse>.Invalid(nameof(request.InterestRate), calculationError);
         await db.SaveChangesAsync(cancellationToken);
         return ServiceResult<SavingResponse>.Ok(await GetResponseAsync(id, cancellationToken));
     }
@@ -227,6 +231,8 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         }
 
         db.SavingEntries.Add(entry);
+        if (await CalculationErrorAsync(saving, cancellationToken) is { } calculationError)
+            return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Amount), calculationError);
         await db.SaveChangesAsync(cancellationToken);
         return ServiceResult<SavingEntryResponse>.Ok(await GetEntryResponseAsync(entry.Id, cancellationToken));
     }
@@ -275,6 +281,8 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             }
         }
 
+        if (await CalculationErrorAsync(entry.Saving, cancellationToken) is { } calculationError)
+            return ServiceResult<SavingEntryResponse>.Invalid(nameof(request.Amount), calculationError);
         await db.SaveChangesAsync(cancellationToken);
         return ServiceResult<SavingEntryResponse>.Ok(await GetEntryResponseAsync(entryId, cancellationToken));
     }
@@ -306,6 +314,8 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         if (saving is null) return ServiceResult<SavingDetailResponse>.NotFound();
 
         var date = request.Date!.Value;
+        if (DateRules.Error(date) is { } dateError)
+            return ServiceResult<SavingDetailResponse>.Invalid(nameof(request.Date), dateError);
         if (date < saving.StartDate)
             return ServiceResult<SavingDetailResponse>.Invalid(nameof(request.Date), "날짜는 가입일 이후여야 합니다.");
         var interest = request.Interest ?? 0m;
@@ -382,6 +392,11 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             return ServiceResult<OpeningEstimateResponse>.Invalid(nameof(request.PaymentType), "자유적립은 기존 금액을 직접 입력하세요.");
         if (AmountError(planned) is { } amountError)
             return ServiceResult<OpeningEstimateResponse>.Invalid(nameof(request.PlannedAmount), amountError);
+        // 저장하지 않는 계산이지만 날짜는 똑같이 확인한다. 연도를 잘못 친 날짜로 계산하면 터무니없는 금액이 입력칸에 채워진다
+        if (DateRules.Error(start) is { } startError)
+            return ServiceResult<OpeningEstimateResponse>.Invalid(nameof(request.StartDate), startError);
+        if (DateRules.Error(maturity) is { } maturityError)
+            return ServiceResult<OpeningEstimateResponse>.Invalid(nameof(request.MaturityDate), maturityError);
         if (maturity <= start)
             return ServiceResult<OpeningEstimateResponse>.Invalid(nameof(request.MaturityDate), "만기일은 가입일보다 뒤여야 합니다.");
 
@@ -477,6 +492,30 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
             e.Id, e.Date, e.Type, e.Amount, e.Memo, e.TransactionId,
             e.Transaction!.CategoryId, e.Transaction.Category!.Name,
             e.AccountId, e.Account!.Name));
+
+    // 저장하기 전에 예상 이자를 계산해 본다. 계산할 수 없으면 안내 문구, 괜찮으면 null.
+    // 저금과 기록을 등록하거나 고치는 곳에서 SaveChanges 바로 앞에 부른다.
+    // 월복리는 기간이 아주 길고 이율이 아주 높으면 decimal에 담을 수 있는 값(약 7.9 × 10²⁸)을 넘어 OverflowException이 난다.
+    // (TypeScript의 number나 C#의 double은 넘치면 조용히 Infinity가 되지만, decimal은 예외를 던진다)
+    // 저장한 뒤에 계산하면 예외가 나도 행은 이미 남아 있다. 목록은 모든 저금을 계산하므로(LoadResponsesAsync)
+    // 그 한 건 때문에 저금 화면이 통째로 500이 되고, 화면이 안 열리니 지울 수도 없다.
+    private async Task<string?> CalculationErrorAsync(Saving saving, CancellationToken cancellationToken)
+    {
+        // LoadAsync: 이 저금의 기록을 불러와 추적한다(변경 추적).
+        // 이미 추적 중인 기록은 DB 값으로 덮어쓰지 않아서, 이번 요청에서 고친 값이 그대로 남는다
+        await db.SavingEntries.Where(e => e.SavingId == saving.Id).LoadAsync(cancellationToken);
+        // Local: 지금 추적 중인 것들. 방금 Add한 기록은 들어 있고 Remove한 기록은 빠져 있다 → 저장된 뒤의 기록과 같다
+        var entries = db.SavingEntries.Local.Where(e => e.SavingId == saving.Id).ToList();
+        try
+        {
+            SavingCalculator.Calculate(saving, entries, KoreaTime.Today(time));
+            return null;
+        }
+        catch (OverflowException)
+        {
+            return "예상 이자가 너무 커서 계산할 수 없습니다. 만기일과 연이율을 확인하세요.";
+        }
+    }
 
     private async Task<SavingResponse> GetResponseAsync(int id, CancellationToken cancellationToken) =>
         (await LoadResponsesAsync(db.Savings.Where(s => s.Id == id), cancellationToken)).Single();
@@ -585,6 +624,11 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
         // 가입일(시작일)은 오늘까지만. 아직 가입하지 않은 저금은 등록하지 않는다 (기록 날짜도 가입일 이후만 받는다)
         if (start > today && start != previousStart)
             return (nameof(request.StartDate), "가입일은 오늘보다 뒤일 수 없습니다.");
+        if (DateRules.Error(start) is { } startError)
+            return (nameof(request.StartDate), startError);
+        // 청약의 만기일은 보내도 저장하지 않으므로(Apply) 확인하지 않는다
+        if (kind != SavingKind.Housing && request.MaturityDate is { } maturity && DateRules.Error(maturity) is { } maturityError)
+            return (nameof(request.MaturityDate), maturityError);
         // 청약(주택도시기금)은 상호금융 예탁금이 아니라 저율과세 대상이 아니다
         if (kind == SavingKind.Housing && request.TaxType == SavingTaxType.MutualLowRate)
             return (nameof(request.TaxType), "청약은 상호금융 저율과세를 고를 수 없습니다.");
@@ -634,7 +678,9 @@ public class SavingService(FinoraDbContext db, CurrentUser currentUser, TimeProv
     {
         if (AmountError(request.Amount!.Value) is { } amountError)
             return (nameof(request.Amount), amountError);
-        if (request.Date!.Value < saving.StartDate)
+        if (DateRules.Error(request.Date!.Value) is { } dateError)
+            return (nameof(request.Date), dateError);
+        if (request.Date.Value < saving.StartDate)
             return (nameof(request.Date), "날짜는 시작일(가입일) 이후여야 합니다.");
         return null;
     }

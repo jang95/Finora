@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import AmountInput from '@/components/common/AmountInput'
+import DateInput from '@/components/common/DateInput'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -294,11 +295,10 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
       {/* 날짜 두 칸은 PC에서 한 줄에. 청약은 만기가 없어서 가입일만 */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field id="startDate" label={isFree ? '시작일' : '가입일'}>
-          <Input
+          <DateInput
             id="startDate"
-            type="date"
             required
-            // 가입일은 오늘까지만 고를 수 있다 (Backend도 거절). 예전에 미래 날짜로 저장된 저금은 그 날짜를 그대로 둘 수 있게 제한하지 않는다
+            // 가입일은 오늘까지만 고를 수 있다 (Backend도 거절). 예전에 미래 날짜로 저장된 저금은 그 날짜를 그대로 둘 수 있게 오늘로 좁히지 않는다
             max={saving !== undefined && saving.startDate > getToday() ? undefined : getToday()}
             value={startDate}
             onChange={(event) => setStartDate(event.target.value)}
@@ -307,9 +307,8 @@ function SavingForm({ saving, openingAmount: initialOpening, hasLinkedAccount = 
         {!isHousing && (
           <Field id="maturityDate" label={isFree ? '목표일 (선택)' : '만기일'}>
             {/* min: 시작일 이전 날짜는 달력에서 고를 수 없게 한다 (최종 검사는 Backend) */}
-            <Input
+            <DateInput
               id="maturityDate"
-              type="date"
               required={!isFree}
               min={startDate}
               value={maturityDate}

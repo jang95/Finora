@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import AccountSelect from '@/components/common/AccountSelect'
 import AmountInput from '@/components/common/AmountInput'
 import CategorySelect from '@/components/common/CategorySelect'
+import DateInput from '@/components/common/DateInput'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -209,7 +210,7 @@ function TransactionForm({
 
       <div className="flex flex-col gap-2">
         <Label htmlFor="date">날짜</Label>
-        <Input id="date" type="date" required value={date} onChange={(event) => setDate(event.target.value)} />
+        <DateInput id="date" required value={date} onChange={(event) => setDate(event.target.value)} />
       </div>
 
       <div className="flex flex-col gap-2">

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ACCOUNT_TYPE_STYLES } from '@/components/asset/accountTypeStyles'
 import AmountInput from '@/components/common/AmountInput'
+import DateInput from '@/components/common/DateInput'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -144,9 +145,8 @@ function AccountForm({ account, onSubmit, onDelete, onCancel }: AccountFormProps
 
       <div className="flex flex-col gap-2">
         <Label htmlFor="openingDate">기준일</Label>
-        <Input
+        <DateInput
           id="openingDate"
-          type="date"
           required
           max={getToday()}
           value={openingDate}
