@@ -12,12 +12,6 @@ public class StatisticsService(FinoraDbContext db)
     // 대시보드에 보여줄 최근 거래 수
     private const int RecentCount = 5;
 
-    // 조회할 수 있는 날짜 범위 (TransactionsController의 year 범위 2000~2100과 맞춤)
-    // static readonly: 한 번 만들어 두고 바꾸지 않는 값. const는 숫자·문자열 같은 기본 값만 되고
-    // DateOnly처럼 new로 만드는 값은 안 되므로 static readonly를 쓴다.
-    private static readonly DateOnly MinDate = new(2000, 1, 1);
-    private static readonly DateOnly MaxDate = new(2100, 12, 31);
-
     // 월별 합계 API로 한 번에 볼 수 있는 최대 개월 수 (그래프에 너무 많은 막대가 그려지지 않게, 3년)
     private const int MaxMonths = 36;
 
@@ -427,9 +421,9 @@ public class StatisticsService(FinoraDbContext db)
     // internal: 같은 프로젝트(Finora.Api) 안에서는 다른 클래스도 쓸 수 있다 (SavingService.GetSummaryAsync)
     internal static ServiceResult<T>? ValidatePeriod<T>(DateOnly from, DateOnly to)
     {
-        if (from < MinDate || from > MaxDate)
+        if (!DateRules.IsInRange(from))
             return ServiceResult<T>.Invalid("from", "조회할 수 없는 날짜입니다.");
-        if (to < MinDate || to > MaxDate)
+        if (!DateRules.IsInRange(to))
             return ServiceResult<T>.Invalid("to", "조회할 수 없는 날짜입니다.");
         if (from > to)
             return ServiceResult<T>.Invalid("to", "끝 날짜는 시작 날짜보다 빠를 수 없습니다.");

@@ -16,14 +16,15 @@ public class TransactionsController(TransactionService transactions) : Controlle
     // [BindRequired]: 값이 아예 없어도 400. (없으면 int 기본값 0이 들어가고 [Range] 검사도 건너뛰어서, 0월로 날짜를 만들다 500이 났다)
     [HttpGet("monthly")]
     public Task<MonthlyLedgerResponse> GetMonthly(
-        [FromQuery, BindRequired, Range(2000, 2100)] int year,
+        [FromQuery, BindRequired, Range(DateRules.MinYear, DateRules.MaxYear)] int year,
         [FromQuery, BindRequired, Range(1, 12)] int month,
         CancellationToken cancellationToken) =>
         transactions.GetMonthlyAsync(year, month, cancellationToken);
 
     // GET /api/transactions/yearly?year=2026 — 한 해 요약 + 1~12월 합계 (월별 탭)
     [HttpGet("yearly")]
-    public Task<YearlyLedgerResponse> GetYearly([FromQuery, BindRequired, Range(2000, 2100)] int year, CancellationToken cancellationToken) =>
+    public Task<YearlyLedgerResponse> GetYearly(
+        [FromQuery, BindRequired, Range(DateRules.MinYear, DateRules.MaxYear)] int year, CancellationToken cancellationToken) =>
         transactions.GetYearlyAsync(year, cancellationToken);
 
     // POST /api/transactions — 등록. 201 + 저장된 거래 (카테고리 이름 포함)

@@ -168,6 +168,9 @@ public class TransactionService(FinoraDbContext db, CurrentUser currentUser)
     // current: 수정 중인 거래 (등록이면 null). 계좌가 바뀌었는지 비교하는 데 쓴다.
     private async Task<ServiceResult<TransactionResponse>?> ValidateAsync(SaveTransactionRequest request, Transaction? current, CancellationToken cancellationToken)
     {
+        if (DateRules.Error(request.Date!.Value) is { } dateError)
+            return Invalid(nameof(request.Date), dateError);
+
         var amount = request.Amount!.Value;
         if (amount <= 0)
             return Invalid(nameof(request.Amount), "금액은 0보다 커야 합니다.");

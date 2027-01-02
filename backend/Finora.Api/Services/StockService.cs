@@ -352,6 +352,7 @@ public class StockService(FinoraDbContext db, CurrentUser currentUser, TimeProvi
         var date = request.Date!.Value;
         // 앞으로의 거래를 미리 적으면 오늘 보유수량에 바로 들어가 버린다. 일어난 거래만 적는다
         if (date > KoreaTime.Today(time)) return (nameof(request.Date), "거래일은 오늘까지 선택할 수 있습니다.");
+        if (DateRules.Error(date) is { } dateError) return (nameof(request.Date), dateError);
 
         var type = request.Type!.Value;
         decimal quantity = 0, price = 0, amount = 0;

@@ -616,6 +616,58 @@ public class SavingApiTests(PostgresApiFactory factory) : IClassFixture<Postgres
         await AssertFieldErrorAsync(response, "to");
     }
 
+    // ---- 예상 이자를 계산할 수 없는 저금 ----
+
+    // 월복리인데 기간이 아주 길고 이율이 아주 높으면, 이자가 decimal에 담을 수 있는 값(약 7.9 × 10²⁸)을 넘어 계산이 실패한다.
+    // 날짜는 모두 받을 수 있는 범위(DateRules) 안이라 날짜 검사로는 걸러지지 않는다.
+    // 목록은 모든 저금을 계산하므로, 이런 저금이 한 건이라도 저장되면 저금 화면이 통째로 500이 된다 → 저장하기 전에 거절해야 한다
+    private static object Uncalculable(string kind = "Deposit", decimal? openingAmount = 10_000_000, decimal interestRate = 100) => new
+    {
+        name = "계산 안 되는 저금", kind, startDate = "2000-01-01", maturityDate = "2100-12-31",
+        interestRate, interestMethod = "MonthlyCompound", paymentType = "Fixed", plannedAmount = 300000, openingAmount,
+    };
+
+    [Theory]
+    [InlineData("Deposit")]
+    [InlineData("Installment")]
+    public async Task Create_WhenInterestCannotBeCalculated_SavesNothing(string kind)
+    {
+        var client = await _server.RegisterAndLoginAsync();
+
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync("/api/savings", Uncalculable(kind)), "InterestRate");
+
+        Assert.Empty((await client.GetFromJsonAsync<List<SavingDto>>("/api/savings"))!);
+    }
+
+    [Fact]
+    public async Task Update_WhenInterestCannotBeCalculated_KeepsOldValues()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        var saving = await CreateSavingAsync(client, Deposit(openingAmount: 10_000_000));
+
+        await AssertFieldErrorAsync(await client.PutAsJsonAsync($"/api/savings/{saving.Id}", Uncalculable()), "InterestRate");
+
+        Assert.Equal(saving, Assert.Single((await client.GetFromJsonAsync<List<SavingDto>>("/api/savings"))!));
+    }
+
+    // 원금을 아직 넣지 않은 예금은 계산할 것이 없어서 등록된다. 계산이 안 되는 것은 원금을 넣거나 늘릴 때다
+    [Fact]
+    public async Task Entry_WhenInterestCannotBeCalculated_IsNotSaved()
+    {
+        var client = await _server.RegisterAndLoginAsync();
+        // 연 46.5%로 101년이면 약 10²⁰배가 된다: 1,000원은 계산되고 100억 원은 안 된다
+        var saving = await CreateSavingAsync(client, Uncalculable(openingAmount: null, interestRate: 46.5m));
+        object Principal(decimal amount) => new { date = "2000-01-01", type = "Deposit", amount };
+        var entries = $"/api/savings/{saving.Id}/entries";
+
+        await AssertFieldErrorAsync(await client.PostAsJsonAsync(entries, Principal(10_000_000_000)), "Amount");
+        Assert.Empty((await DetailAsync(client, saving.Id)).Entries);
+
+        var entry = await AddEntryAsync(client, saving.Id, Principal(1000), HttpStatusCode.Created);
+        await AssertFieldErrorAsync(await client.PutAsJsonAsync($"{entries}/{entry!.Id}", Principal(10_000_000_000)), "Amount");
+        Assert.Equal(1000m, Assert.Single((await DetailAsync(client, saving.Id)).Entries).Amount);
+    }
+
     // ---- 테스트 도우미 ----
 
     private static async Task<SavingDto> CreateSavingAsync(HttpClient client, object body)

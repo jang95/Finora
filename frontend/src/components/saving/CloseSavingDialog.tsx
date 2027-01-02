@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import AccountSelect from '@/components/common/AccountSelect'
 import AmountInput from '@/components/common/AmountInput'
+import DateInput from '@/components/common/DateInput'
 import MoneyText from '@/components/common/MoneyText'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -12,7 +13,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import type { Account } from '@/types/asset'
 import type { CloseSavingInput, Saving } from '@/types/saving'
@@ -112,9 +112,8 @@ function CloseSavingForm({ closeType, saving, accounts, onSubmit, onCancel }: Cl
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
         <Label htmlFor="closeDate">{closeType === 'Maturity' ? '수령일' : '해지일'}</Label>
-        <Input
+        <DateInput
           id="closeDate"
-          type="date"
           required
           min={saving.startDate}
           value={date}
